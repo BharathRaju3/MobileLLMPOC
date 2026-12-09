@@ -7,6 +7,8 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+// Every color in the app comes from here (NFR #43: theme variables), so a
+// future theme picker only has to add another palette.
 export const Colors = {
   light: {
     text: '#000000',
@@ -14,6 +16,15 @@ export const Colors = {
     backgroundElement: '#F0F0F3',
     backgroundSelected: '#E0E1E6',
     textSecondary: '#60646C',
+    accent: '#208AEF',
+    onAccent: '#ffffff',
+    bubbleUser: '#208AEF',
+    onBubbleUser: '#ffffff',
+    bubbleAssistant: '#F0F0F3',
+    border: '#D9D9E0',
+    danger: '#D93036',
+    warning: '#B25E09',
+    success: '#2A7E3B',
   },
   dark: {
     text: '#ffffff',
@@ -21,6 +32,15 @@ export const Colors = {
     backgroundElement: '#212225',
     backgroundSelected: '#2E3135',
     textSecondary: '#B0B4BA',
+    accent: '#3B9EFF',
+    onAccent: '#ffffff',
+    bubbleUser: '#1F6FBF',
+    onBubbleUser: '#ffffff',
+    bubbleAssistant: '#212225',
+    border: '#363A3F',
+    danger: '#FF6369',
+    warning: '#FFB224',
+    success: '#4CC38A',
   },
 } as const;
 
