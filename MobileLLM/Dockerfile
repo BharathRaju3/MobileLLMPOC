@@ -74,6 +74,8 @@ WORKDIR /app
 # --------------------------------------------------------------------- deps --
 FROM toolchain AS deps
 COPY package.json package-lock.json ./
+# npm ci runs patch-package (postinstall), which needs the patches first
+COPY patches ./patches
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # -------------------------------------------------------------------- build --
@@ -93,6 +95,8 @@ RUN npx expo prebuild --platform android --clean --no-install \
  && sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g/' android/gradle.properties \
  && sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties \
  && printf '\norg.gradle.java.installations.auto-download=false\n' >> android/gradle.properties \
+ # Flaky networks drop Maven downloads mid-handshake: retry more, with longer backoff
+ && printf 'systemProp.org.gradle.internal.repository.max.retries=8\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\nsystemProp.org.gradle.internal.http.connectionTimeout=120000\nsystemProp.org.gradle.internal.http.socketTimeout=120000\n' >> android/gradle.properties \
  && WRAPPER=android/gradle/wrapper/gradle-wrapper.properties \
  && DIST=$(sed -n 's#^distributionUrl=.*/##p' $WRAPPER) \
  && SHA=$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/${DIST}.sha256") \
@@ -104,7 +108,7 @@ RUN npx expo prebuild --platform android --clean --no-install \
 RUN --mount=type=cache,target=/root/.gradle \
     cd android \
  && TASK="assemble$(echo ${VARIANT} | sed 's/./\U&/')" \
- && ./gradlew --no-daemon --build-cache --console=plain "${TASK}" \
+ && ./gradlew --no-daemon --build-cache --continue --console=plain "${TASK}" \
  && mkdir -p /out \
  && cp app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk /out/MobileLLM-${VARIANT}.apk \
  && ls -la /out

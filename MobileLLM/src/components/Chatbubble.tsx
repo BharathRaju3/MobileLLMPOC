@@ -60,7 +60,7 @@ function Chatbubble({ turn, isLast, assistantName }: Props) {
         ]}>
         {!isUser && (
           <View style={styles.topBar}>
-            <Image source={require('@/assets/images/smiley.png')} style={styles.pfp} contentFit="cover" />
+            <Image source={require('@/assets/images/smiley.webp')} style={styles.pfp} contentFit="cover" />
             <ThemedText type="smallBold" style={{ color: theme.textSecondary }}>
               {assistantName}
             </ThemedText>
