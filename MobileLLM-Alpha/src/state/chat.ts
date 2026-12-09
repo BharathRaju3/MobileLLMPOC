@@ -29,6 +29,14 @@ interface ChatState {
 
   open: (chatId: string) => Promise<void>;
   close: () => void;
+  /** Re-read the open chat (after its settings or members change). */
+  reload: () => Promise<void>;
+  /**
+   * The chat screen was left. A chat nobody wrote in is deleted (opened from
+   * a character and abandoned); everything else stays as is, so a reply
+   * still being written carries on.
+   */
+  leave: (chatId: string) => Promise<void>;
   send: (text: string) => Promise<void>;
   regenerate: (turnId: string) => Promise<void>;
   continueReply: (turnId: string) => Promise<void>;
@@ -120,6 +128,21 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     close: () => set({ chat: null, turns: [], streaming: null, error: null, busy: false }),
+
+    reload: async () => {
+      const chat = get().chat;
+      if (chat) await reload(chat.id);
+    },
+
+    leave: async (chatId) => {
+      const { chat, turns, busy } = get();
+      if (busy || chat?.id !== chatId || turns.length > 0) return;
+      const db = await getDb();
+      if ((await repo.loadTurns(db, chatId)).length > 0) return;
+      await repo.deleteChat(db, chatId);
+      set({ chat: null, turns: [] });
+      await useLibrary.getState().refresh();
+    },
 
     send: (text) => run((deps, chat, turns) => gen.respond(deps, chat, turns, text)),
     regenerate: (turnId) => run((deps, chat, turns) => gen.regenerate(deps, chat, turns, turnId)),

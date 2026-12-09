@@ -3,14 +3,17 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
-import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui';
-import { Colors, Spacing } from '@/constants/theme';
-import { getDb } from '@/db';
+import { Spacing } from '@/constants/theme';
+import { eraseDatabase, getDb, LockedDatabaseError } from '@/db';
 import { CATALOG } from '@/models/catalog';
 import { reconcileModels } from '@/models/manage';
+import * as repo from '@/db/repo';
+import { useResolvedTheme } from '@/hooks/use-theme';
+import { useAppearance } from '@/state/appearance';
 import { useLibrary } from '@/state/library';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -25,15 +28,17 @@ const unsupportedAndroid = Platform.OS === 'android' && Number(Platform.Version)
 
 async function start(): Promise<void> {
   const started = Date.now();
-  await getDb();
+  const db = await getDb();
+  await useAppearance.getState().load().catch((e) => console.warn('[startup] theme load failed', e));
   await reconcileModels(CATALOG).catch((e) => console.warn('[startup] model reconcile failed', e));
+  // Chats opened and left without a message (e.g. the app was killed first).
+  await repo.deleteEmptyChats(db).catch((e) => console.warn('[startup] empty-chat sweep failed', e));
   await useLibrary.getState().refresh();
   console.log(`[perf] startup_ms=${Date.now() - started}`);
 }
 
 export default function RootLayout() {
-  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
-  const colors = Colors[scheme];
+  const { dark, colors } = useResolvedTheme();
   const [state, setState] = useState<'loading' | 'ready' | Error>('loading');
 
   const boot = () => {
@@ -49,7 +54,7 @@ export default function RootLayout() {
   };
   useEffect(boot, []);
 
-  const navTheme = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const navTheme = dark ? DarkTheme : DefaultTheme;
 
   if (unsupportedAndroid) {
     return (
@@ -65,14 +70,26 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider
-      value={{ ...navTheme, colors: { ...navTheme.colors, background: colors.background, card: colors.background, primary: colors.accent } }}>
-      <StatusBar style="auto" />
+      value={{
+        ...navTheme,
+        colors: {
+          ...navTheme.colors,
+          background: colors.background,
+          card: colors.background,
+          primary: colors.accent,
+          text: colors.text,
+          border: colors.border,
+        },
+      }}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
       {state === 'ready' ? (
         <Stack screenOptions={{ contentStyle: { backgroundColor: colors.background } }}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="chat/[id]" options={{ title: '' }} />
           <Stack.Screen name="character/[id]" options={{ title: '' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="personas" options={{ title: 'My personas' }} />
+          <Stack.Screen name="chat-settings/[id]" options={{ title: 'Chat settings' }} />
         </Stack>
       ) : state instanceof Error ? (
         <View style={[styles.center, { backgroundColor: colors.background }]}>
@@ -81,6 +98,22 @@ export default function RootLayout() {
             {state.message}
           </ThemedText>
           <Button title="Try again" onPress={boot} />
+          {state instanceof LockedDatabaseError && (
+            <Button
+              title="Erase and start over"
+              kind="secondary"
+              onPress={() =>
+                Alert.alert(
+                  'Erase all chats?',
+                  'Every chat, character, persona and setting is deleted. Downloaded models are kept.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Erase', style: 'destructive', onPress: () => void eraseDatabase().then(boot) },
+                  ],
+                )
+              }
+            />
+          )}
         </View>
       ) : (
         <View style={{ flex: 1, backgroundColor: colors.background }} />

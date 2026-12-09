@@ -4,7 +4,7 @@
  * (Project_Docs/Truns Updates.jpg).
  */
 import { useHeaderHeight } from '@react-navigation/elements';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, StyleSheet, View } from 'react-native';
 
@@ -13,14 +13,24 @@ import ChatArea from '@/components/ChatArea';
 import ChatBox from '@/components/ChatBox';
 import ModelPicker from '@/components/ModelPicker';
 import { ThemedText } from '@/components/themed-text';
-import { Banner } from '@/components/ui';
+import { Banner, IconButton } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ChatAccent, useTheme } from '@/hooks/use-theme';
 import { engine, useEngine } from '@/state/engine';
 import { useChat } from '@/state/chat';
 import { characterOf, useLibrary } from '@/state/library';
 
+/** The chat's own accent colours everything inside it (B30). */
 export default function ChatPage() {
+  const accent = useChat((s) => s.chat?.accent ?? null);
+  return (
+    <ChatAccent.Provider value={accent}>
+      <ChatScreen />
+    </ChatAccent.Provider>
+  );
+}
+
+function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const headerHeight = useHeaderHeight();
@@ -36,7 +46,9 @@ export default function ChatPage() {
   const { loadedModelId, loadingModelId, loadError, generating } = useEngine();
 
   useEffect(() => {
-    if (id) void useChat.getState().open(id);
+    if (!id) return;
+    void useChat.getState().open(id);
+    return () => void useChat.getState().leave(id);
   }, [id]);
 
   const model = models.find((m) => m.id === chat?.modelId) ?? null;
@@ -71,19 +83,28 @@ export default function ChatPage() {
               </View>
             </View>
           ),
-          headerRight: () =>
-            model ? (
+          headerRight: () => (
+            <View style={styles.headerRight}>
+              {model ? (
               <View style={styles.headerModel}>
                 {loading ? (
                   <ActivityIndicator size="small" color={theme.textSecondary} />
                 ) : (
                   <View style={[styles.dot, { backgroundColor: ready ? theme.success : theme.textSecondary }]} />
                 )}
-                <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, maxWidth: 140 }}>
+                <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, maxWidth: 96 }}>
                   {model.name}
                 </ThemedText>
               </View>
-            ) : null,
+              ) : null}
+              <IconButton
+                icon="options-outline"
+                label="Chat settings"
+                size={22}
+                onPress={() => chat && router.push({ pathname: '/chat-settings/[id]', params: { id: chat.id } })}
+              />
+            </View>
+          ),
         }}
       />
       <KeyboardAvoidingView style={styles.screen} behavior="padding" keyboardVerticalOffset={headerHeight}>
@@ -115,7 +136,8 @@ export default function ChatPage() {
 }
 
 const styles = StyleSheet.create({
-  headerTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, maxWidth: 200 },
+  headerTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, maxWidth: 180 },
+  headerRight: { flexDirection: 'row', alignItems: 'center' },
   screen: { flex: 1 },
   headerModel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },

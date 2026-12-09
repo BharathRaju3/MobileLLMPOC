@@ -14,6 +14,7 @@ import {
 
 import {
   EngineError,
+  type ConversationSetup,
   type ChatMessage,
   type GenerationResult,
   type LLMEngine,
@@ -123,12 +124,19 @@ export class LiteRTEngine implements LLMEngine {
     return this.loaded && !!this.llm?.isReady();
   }
 
-  setContext(history: ChatMessage[], systemPrompt?: string): void {
+  setContext(history: ChatMessage[], setup: ConversationSetup = {}): void {
     const transcript = history.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       content: m.content,
     }));
-    this.instance().resetConversation(JSON.stringify(transcript), systemPrompt);
+    // samplerJson comes from our patch to react-native-litert-lm (Android).
+    this.instance().resetConversation(
+      JSON.stringify(transcript),
+      setup.systemPrompt,
+      undefined,
+      undefined,
+      setup.sampler ? JSON.stringify(setup.sampler) : undefined,
+    );
   }
 
   async send(text: string, onToken: (token: string) => void): Promise<GenerationResult> {

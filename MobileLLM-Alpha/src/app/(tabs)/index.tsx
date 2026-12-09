@@ -8,7 +8,7 @@
  *   ┌ previous chats                 ┐
  */
 import { router } from 'expo-router';
-import React, { useState } from 'react';
+import React from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import Avatar from '@/components/Avatar';
@@ -81,7 +81,9 @@ export default function ChatsScreen() {
   const defaultModelId = useLibrary((s) => s.defaultModelId);
   const setDefaultModel = useLibrary((s) => s.setDefaultModel);
   const generating = useEngine((s) => s.generating);
-  const [partnerId, setPartnerId] = useState<string>(repo.BUILTIN_ASSISTANT_ID);
+  // The character last picked here, remembered across restarts.
+  const partnerId = useLibrary((s) => s.lastPartnerId);
+  const setPartnerId = useLibrary((s) => s.setLastPartner);
 
   const start = async (text: string) => {
     if (!defaultModelId) return;

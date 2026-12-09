@@ -54,6 +54,23 @@ export class EngineError extends Error {
   }
 }
 
+/** How the model picks each next word. */
+export interface Sampler {
+  /** 0 = always the likeliest word; higher = more varied. */
+  temperature: number;
+  /** Choose among only the K likeliest words. */
+  topK: number;
+  /** …and only those that together make up this share of the probability. */
+  topP: number;
+}
+
+/** Everything that defines a conversation besides its messages. */
+export interface ConversationSetup {
+  systemPrompt?: string;
+  /** Unset: the engine's defaults. */
+  sampler?: Sampler;
+}
+
 export interface LLMEngine {
   /** Load a model file. Unloads whatever was loaded before. */
   load(modelPath: string, options?: LoadOptions): Promise<LoadResult>;
@@ -63,7 +80,7 @@ export interface LLMEngine {
    * Replace the engine's conversation with `history` (re-prefilled on the
    * next send). Cancels a running generation.
    */
-  setContext(history: ChatMessage[], systemPrompt?: string): void;
+  setContext(history: ChatMessage[], setup?: ConversationSetup): void;
   /**
    * Send a user message in the current conversation and stream the reply.
    * Resolves with `stopped: true` (not a rejection) when stop() is called.

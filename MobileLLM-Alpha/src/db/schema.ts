@@ -81,6 +81,28 @@ const MIGRATIONS: string[] = [
   ALTER TABLE turns ADD COLUMN character_id TEXT REFERENCES characters(id) ON DELETE SET NULL;
   UPDATE turns SET character_id = CASE role WHEN 'user' THEN 'you' ELSE 'assistant' END;
   `,
+
+  /* 3: chat settings (PRD: setting profiles, per chat or global). Literal SQL on
+     purpose: a shipped migration must not change if src/chat/settings.ts does. */ `
+  CREATE TABLE presets (
+    id            TEXT PRIMARY KEY NOT NULL,
+    name          TEXT NOT NULL,
+    settings_json TEXT NOT NULL,
+    builtin       INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL
+  );
+  INSERT INTO presets (id, name, settings_json, builtin, created_at) VALUES
+    ('precise',  'Precise',  '{"temperature":0.2,"topK":10,"topP":0.8,"length":"short"}',     1, 0),
+    ('balanced', 'Balanced', '{"temperature":0.7,"topK":40,"topP":0.95,"length":"normal"}',   1, 1),
+    ('creative', 'Creative', '{"temperature":1.1,"topK":64,"topP":0.98,"length":"detailed"}', 1, 2);
+
+  -- NULL: the chat follows the app defaults (preferences.chat_defaults).
+  ALTER TABLE chats ADD COLUMN settings_json TEXT;
+  `,
+  // 4: a chat's own accent colour (B30: a theme per chat); NULL follows the app.
+  `
+  ALTER TABLE chats ADD COLUMN accent TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

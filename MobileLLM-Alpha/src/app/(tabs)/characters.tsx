@@ -1,7 +1,8 @@
 /**
  * Characters the model can play. Tap one to edit it, or "Chat" to start a
- * chat with it. Your own personas live in Settings.
+ * chat with it. "My personas" at the top holds who you are in a chat.
  */
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -54,11 +55,46 @@ function CharacterTile({ character }: { character: Character }) {
   );
 }
 
+/** The way into your own personas: their faces, how many, and which one is in use. */
+function MyPersonasRow({ personas, defaultName }: { personas: Character[]; defaultName?: string }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`My personas, ${personas.length}`}
+      onPress={() => router.push('/personas')}
+      style={({ pressed }) => [
+        styles.tile,
+        styles.personas,
+        { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.border },
+      ]}>
+      <View style={styles.faces}>
+        {personas.slice(0, 3).map((p, i) => (
+          <View key={p.id} style={[styles.face, i > 0 && styles.faceOverlap, { borderColor: theme.backgroundElement }]}>
+            <Avatar name={p.name} uri={p.avatarUri} size={36} />
+          </View>
+        ))}
+      </View>
+      <View style={styles.tileBody}>
+        <ThemedText type="smallBold">My personas</ThemedText>
+        <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary }}>
+          {personas.length === 1 ? 'Who you are in a chat' : `${personas.length} personas`}
+          {defaultName ? ` · new chats as ${defaultName}` : ''}
+        </ThemedText>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={theme.textSecondary} />
+    </Pressable>
+  );
+}
+
 export default function CharactersScreen() {
   const theme = useTheme();
   // Select the stored list, filter outside: a selector returning a new array re-renders forever.
   const all = useLibrary((s) => s.characters);
   const characters = all.filter((c) => c.kind === 'assistant');
+  const personas = all.filter((c) => c.kind === 'user');
+  const defaultPersonaId = useLibrary((s) => s.defaultPersonaId);
+  const defaultName = personas.find((p) => p.id === defaultPersonaId)?.name;
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
@@ -77,6 +113,7 @@ export default function CharactersScreen() {
         data={characters}
         keyExtractor={(c) => c.id}
         renderItem={({ item }) => <CharacterTile character={item} />}
+        ListHeaderComponent={<MyPersonasRow personas={personas} defaultName={defaultName} />}
         ListFooterComponent={
           characters.length <= 1 ? (
             <View style={styles.empty}>
@@ -112,5 +149,9 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   tileBody: { flex: 1, gap: 2 },
+  personas: { marginBottom: Spacing.three, borderWidth: StyleSheet.hairlineWidth },
+  faces: { flexDirection: 'row' },
+  face: { borderWidth: 2, borderRadius: 999 },
+  faceOverlap: { marginLeft: -14 },
   empty: { gap: Spacing.three, padding: Spacing.four, alignItems: 'center' },
 });

@@ -16,6 +16,16 @@ import { useTheme } from '@/hooks/use-theme';
 import { useLibrary } from '@/state/library';
 import type { CharacterKind } from '@/types/ChatTypes';
 
+/** Tokens the model holds per chat (litert.ts DEFAULT_CONTEXT_TOKENS). */
+const CONTEXT_TOKENS = 4096;
+/** Past this share, the definition crowds out the conversation itself. */
+const WARN_SHARE = 0.1;
+
+/** Rough token count: about 4 characters per token for English text. */
+function estimateTokens(text: string): number {
+  return Math.ceil(text.trim().length / 4);
+}
+
 const COPY = {
   assistant: {
     newTitle: 'New character',
@@ -161,6 +171,7 @@ export default function CharacterScreen() {
         <ThemedText type="small" style={{ color: theme.textSecondary }}>
           {copy.definitionHint}
         </ThemedText>
+        <LengthMeter text={definition} />
 
         <Button title="Save" icon="checkmark" onPress={save} disabled={!canSave} loading={saving} style={styles.save} />
         {existing && !existing.builtin && <Button title="Delete" kind="danger" icon="trash-outline" onPress={confirmDelete} />}
@@ -169,7 +180,30 @@ export default function CharacterScreen() {
   );
 }
 
+/** How much of the model's memory for a chat this text takes up, read before every reply. */
+function LengthMeter({ text }: { text: string }) {
+  const theme = useTheme();
+  const tokens = estimateTokens(text);
+  if (tokens === 0) return null;
+  const share = tokens / CONTEXT_TOKENS;
+  const heavy = share > WARN_SHARE;
+  const color = heavy ? theme.warning : theme.accent;
+  return (
+    <View accessible accessibilityLabel={`About ${tokens} tokens, ${Math.round(share * 100)} percent of the chat memory`}>
+      <View style={[styles.meterTrack, { backgroundColor: theme.backgroundElement }]}>
+        <View style={[styles.meterFill, { width: `${Math.min(100, share * 100 * 4)}%`, backgroundColor: color }]} />
+      </View>
+      <ThemedText type="small" style={{ color: heavy ? theme.warning : theme.textSecondary }}>
+        ≈ {tokens} tokens · {Math.round(share * 100)}% of the chat memory
+        {heavy ? ': long definitions leave less room for the conversation.' : ''}
+      </ThemedText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  meterTrack: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: Spacing.one, marginBottom: 2 },
+  meterFill: { height: 4, borderRadius: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },
   content: { padding: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.six },
   avatarRow: { alignItems: 'center', gap: Spacing.three, marginVertical: Spacing.three },

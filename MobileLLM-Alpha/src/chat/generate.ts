@@ -11,6 +11,7 @@
  */
 import type { Db } from '@/db/db';
 import { systemPromptFor } from '@/chat/persona';
+import { lengthInstruction, samplerOf } from '@/chat/settings';
 import * as repo from '@/db/repo';
 import type { EngineManager } from '@/engine/manager';
 import type { ChatMessage } from '@/engine/types';
@@ -48,19 +49,26 @@ async function generate(
   let text = '';
   deps.onStream?.(req.target.id, prefix);
   try {
-    // Read the members each time: the user may have edited a character or
-    // switched persona since the last reply. A changed prompt changes the key,
-    // so the engine rebuilds its conversation.
-    const systemPrompt = systemPromptFor(await repo.getChatMembers(deps.db, chat.id), chat.systemPrompt);
+    // Read members and settings each time: the user may have edited a
+    // character, switched persona or changed settings since the last reply.
+    // A different setup changes the key, so the engine rebuilds its conversation.
+    const fresh = (await repo.getChat(deps.db, chat.id)) ?? chat;
+    const settings = fresh.settings ?? (await repo.getDefaultSettings(deps.db));
+    const systemPrompt = systemPromptFor(
+      await repo.getChatMembers(deps.db, chat.id),
+      fresh.systemPrompt,
+      lengthInstruction(settings.length),
+    );
+    const sampler = samplerOf(settings);
     const result = await deps.engine.generate(
-      chat.id + '\n' + (systemPrompt ?? ''),
+      [chat.id, systemPrompt ?? '', JSON.stringify(sampler)].join('\n'),
       req.history,
       req.prompt,
       (token) => {
         text += token;
         deps.onStream?.(req.target.id, prefix + text);
       },
-      systemPrompt,
+      { systemPrompt, sampler },
     );
     await repo.updateMessage(deps.db, req.target.id, {
       content: prefix + result.text,

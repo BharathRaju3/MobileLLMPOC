@@ -17,6 +17,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { CATALOG, catalogModel, type CatalogModel } from '@/models/catalog';
 import { checkStorage, estimateMinRamGb, formatBytes, rateModel, type Rating } from '@/models/compatibility';
 import { deleteModel, deviceSummary, downloadModel, freeDiskBytes, importModel, useDownloads } from '@/models/manage';
+import { connectionNote, currentConnection } from '@/models/network';
 import { engine, useEngine } from '@/state/engine';
 import { useLibrary } from '@/state/library';
 import type { InstalledModel } from '@/types/ChatTypes';
@@ -119,18 +120,23 @@ function CatalogCard({ model }: { model: CatalogModel }) {
   const compat = rateModel(deviceSummary(), model.minRamGb);
   const downloading = progress !== undefined;
 
-  const download = () => {
+  const download = async () => {
     const storage = checkStorage(model.sizeBytes, freeDiskBytes());
     if (storage.kind === 'insufficient') {
       Alert.alert('Not enough space', storage.message);
       return;
     }
-    const notes = [`${formatBytes(model.sizeBytes)} download. Use Wi-Fi to avoid mobile data charges.`];
+    const connection = await currentConnection();
+    if (connection === 'offline') {
+      Alert.alert("You're offline", 'Connect to the internet to download a model. Chatting with installed models works offline.');
+      return;
+    }
+    const notes = [connectionNote(connection, model.sizeBytes)];
     if (compat.rating === 'poor') notes.push(compat.summary);
     if (storage.kind === 'tight') notes.push(storage.message);
     Alert.alert(`Download ${model.name}?`, notes.join('\n\n'), [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Download', onPress: () => void downloadModel(model) },
+      { text: connection === 'mobile' ? 'Download on mobile data' : 'Download', onPress: () => void downloadModel(model) },
     ]);
   };
 
@@ -167,7 +173,7 @@ function CatalogCard({ model }: { model: CatalogModel }) {
             title={error ? 'Resume download' : 'Download'}
             icon="download-outline"
             disabled={compat.rating === 'unsupported'}
-            onPress={download}
+            onPress={() => void download()}
           />
         </View>
       )}

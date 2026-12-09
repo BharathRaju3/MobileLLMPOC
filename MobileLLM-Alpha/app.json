@@ -8,7 +8,8 @@
     "scheme": "mobilellm-alpha",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.anonymous.MobileLLM.alpha"
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +20,15 @@
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
-      "package": "com.anonymous.MobileLLM.alpha"
+      "package": "com.anonymous.MobileLLM.alpha",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.DUMP",
+        "android.permission.VIBRATE"
+      ]
     },
     "web": {
       "output": "static",
@@ -30,14 +39,21 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "android": {
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+          "backgroundColor": "#0E1626",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "dark": {
+            "backgroundColor": "#0E1626",
+            "image": "./assets/images/splash-icon.png"
           }
         }
       ],
-      "expo-sqlite",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
       "expo-build-properties",
       "react-native-litert-lm",
       [
@@ -47,7 +63,9 @@
           "cameraPermission": false,
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/with-android-build",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

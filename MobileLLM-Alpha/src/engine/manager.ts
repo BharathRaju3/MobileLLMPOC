@@ -3,7 +3,7 @@
  * time) and knows which conversation the engine currently holds, so switching
  * chats, regenerating or stopping re-seeds the context only when needed.
  */
-import type { ChatMessage, GenerationResult, LLMEngine, LoadResult } from './types';
+import type { ChatMessage, ConversationSetup, GenerationResult, LLMEngine, LoadResult } from './types';
 
 export interface LoadableModel {
   id: string;
@@ -90,19 +90,19 @@ export class EngineManager {
 
   /**
    * Reply to `prompt` given the `history` before it, in conversation `key`
-   * (a chat id plus anything else that defines the context, like its system prompt).
+   * (a chat id plus anything else that defines the context: its setup).
    */
   generate(
     key: string,
     history: ChatMessage[],
     prompt: string,
     onToken: (token: string) => void,
-    systemPrompt?: string,
+    setup?: ConversationSetup,
   ): Promise<GenerationResult> {
     return this.exclusive(async () => {
       if (!this.engine.isLoaded()) throw new Error('No model is loaded. Load one from the Models tab.');
       if (!this.held || this.held.key !== key || !sameTranscript(this.held.transcript, history)) {
-        this.engine.setContext(history, systemPrompt);
+        this.engine.setContext(history, setup);
       }
       this.held = null;
       this.set({ generating: true });

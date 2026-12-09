@@ -4,6 +4,7 @@
  */
 import { uuidv7 } from 'uuidv7';
 
+import { DEFAULT_SETTINGS, parseSettings, type ChatSettings, type Preset } from '@/chat/settings';
 import type { GenerationStats } from '@/engine/types';
 import type {
   Character,
@@ -31,6 +32,8 @@ interface ChatRow {
   title: string;
   model_id: string | null;
   system_prompt: string | null;
+  settings_json: string | null;
+  accent: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -89,6 +92,8 @@ const toChat = (r: ChatRow): Chat => ({
   title: r.title,
   modelId: r.model_id,
   systemPrompt: r.system_prompt,
+  settings: parseSettings(r.settings_json),
+  accent: r.accent ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -135,6 +140,8 @@ export async function createChat(
     title: opts.title ?? NEW_CHAT_TITLE,
     modelId: opts.modelId,
     systemPrompt: null,
+    settings: null,
+    accent: null,
     createdAt: t,
     updatedAt: t,
   };
@@ -178,6 +185,35 @@ export async function deleteChat(db: Db, id: string): Promise<void> {
 
 export async function setChatModel(db: Db, chatId: string, modelId: string): Promise<void> {
   await db.runAsync('UPDATE chats SET model_id = ?, updated_at = ? WHERE id = ?', [modelId, now(), chatId]);
+}
+
+/** The chat's own settings; null makes it follow the app defaults again. */
+export async function setChatSettings(db: Db, chatId: string, settings: ChatSettings | null): Promise<void> {
+  await db.runAsync('UPDATE chats SET settings_json = ? WHERE id = ?', [
+    settings ? JSON.stringify(settings) : null,
+    chatId,
+  ]);
+}
+
+/** The chat's own accent colour id; null follows the app theme. */
+export async function setChatAccent(db: Db, chatId: string, accent: string | null): Promise<void> {
+  await db.runAsync('UPDATE chats SET accent = ? WHERE id = ?', [accent, chatId]);
+}
+
+export async function setChatSystemPrompt(db: Db, chatId: string, prompt: string | null): Promise<void> {
+  await db.runAsync('UPDATE chats SET system_prompt = ? WHERE id = ?', [prompt?.trim() || null, chatId]);
+}
+
+/**
+ * Delete chats nobody wrote in (opened from a character and left). `keep`
+ * spares the chat on screen. Resolves to how many were deleted.
+ */
+export async function deleteEmptyChats(db: Db, keep?: string): Promise<number> {
+  const result = await db.runAsync(
+    'DELETE FROM chats WHERE id != ? AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.chat_id = chats.id)',
+    [keep ?? ''],
+  );
+  return result.changes;
 }
 
 async function touchChat(db: Db, chatId: string): Promise<void> {
@@ -426,6 +462,56 @@ export async function getChatMembers(db: Db, chatId: string): Promise<ChatMember
   return { partner: await find('partner', BUILTIN_ASSISTANT_ID), user: await find('user', BUILTIN_USER_ID) };
 }
 
+// -------------------------------------------------------------- presets -----
+
+interface PresetRow {
+  id: string;
+  name: string;
+  settings_json: string;
+  builtin: number;
+}
+
+const toPreset = (r: PresetRow): Preset => ({
+  id: r.id,
+  name: r.name,
+  settings: parseSettings(r.settings_json) ?? DEFAULT_SETTINGS,
+  builtin: r.builtin === 1,
+});
+
+/** Built-ins in their order (Precise, Balanced, Creative), then yours by name. */
+export async function listPresets(db: Db): Promise<Preset[]> {
+  const rows = await db.getAllAsync<PresetRow>(
+    'SELECT * FROM presets ORDER BY builtin DESC, CASE builtin WHEN 1 THEN created_at END, name COLLATE NOCASE',
+    [],
+  );
+  return rows.map(toPreset);
+}
+
+export async function createPreset(db: Db, name: string, settings: ChatSettings): Promise<Preset> {
+  const preset: Preset = { id: uuidv7(), name: name.trim(), settings, builtin: false };
+  await db.runAsync('INSERT INTO presets (id, name, settings_json, builtin, created_at) VALUES (?, ?, ?, 0, ?)', [
+    preset.id,
+    preset.name,
+    JSON.stringify(settings),
+    now(),
+  ]);
+  return preset;
+}
+
+/** Built-ins can't be deleted. Chats keep their own copy of the values. */
+export async function deletePreset(db: Db, id: string): Promise<void> {
+  await db.runAsync('DELETE FROM presets WHERE id = ? AND builtin = 0', [id]);
+}
+
+/** Settings for chats without their own. */
+export async function getDefaultSettings(db: Db): Promise<ChatSettings> {
+  return parseSettings(await getPref(db, PREF_CHAT_DEFAULTS)) ?? DEFAULT_SETTINGS;
+}
+
+export async function setDefaultSettings(db: Db, settings: ChatSettings): Promise<void> {
+  await setPref(db, PREF_CHAT_DEFAULTS, JSON.stringify(settings));
+}
+
 // --------------------------------------------------------------- models -----
 
 export async function listModels(db: Db): Promise<InstalledModel[]> {
@@ -459,6 +545,10 @@ export async function removeModel(db: Db, id: string): Promise<void> {
 export const PREF_DEFAULT_MODEL = 'default_model_id';
 /** The persona new chats start with. */
 export const PREF_DEFAULT_PERSONA = 'default_persona_id';
+/** The character last picked on the home screen. */
+export const PREF_LAST_PARTNER = 'last_partner_id';
+/** ChatSettings JSON for chats without their own. */
+export const PREF_CHAT_DEFAULTS = 'chat_defaults';
 
 export async function getPref(db: Db, key: string): Promise<string | null> {
   const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM preferences WHERE key = ?', [key]);

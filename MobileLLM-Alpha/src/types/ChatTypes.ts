@@ -11,6 +11,7 @@
  *
  * IDs are UUIDv7: they sort by creation time, so ORDER BY id is chronological.
  */
+import type { ChatSettings } from '@/chat/settings';
 import type { GenerationStats, Role } from '@/engine/types';
 
 export type { Role };
@@ -44,7 +45,12 @@ export interface Chat {
   id: string;
   title: string;
   modelId: string | null;
+  /** The chat's own instructions, added after the character's. */
   systemPrompt: string | null;
+  /** The chat's own settings, or null to follow the app defaults. */
+  settings: ChatSettings | null;
+  /** The chat's own accent colour (an ACCENTS id), or null to follow the app theme. */
+  accent: string | null;
   createdAt: number;
   updatedAt: number;
 }

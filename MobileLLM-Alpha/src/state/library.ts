@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 
 import { deleteAvatar } from '@/characters/avatar';
+import { DEFAULT_SETTINGS, type ChatSettings, type Preset } from '@/chat/settings';
 import { getDb } from '@/db';
 import * as repo from '@/db/repo';
 import type { Character, CharacterKind, ChatListItem, InstalledModel } from '@/types/ChatTypes';
@@ -23,6 +24,11 @@ interface LibraryState {
   /** Assistant characters and user personas, built-ins first. */
   characters: Character[];
   defaultPersonaId: string;
+  /** The character last picked on the home screen. */
+  lastPartnerId: string;
+  presets: Preset[];
+  /** Settings for chats without their own. */
+  defaultSettings: ChatSettings;
   refresh: () => Promise<void>;
   setDefaultModel: (id: string | null) => Promise<void>;
   deleteChat: (id: string) => Promise<void>;
@@ -30,6 +36,10 @@ interface LibraryState {
   saveCharacter: (id: string | null, kind: CharacterKind, draft: CharacterDraft) => Promise<string>;
   deleteCharacter: (id: string) => Promise<void>;
   setDefaultPersona: (id: string) => Promise<void>;
+  setLastPartner: (id: string) => Promise<void>;
+  setDefaultSettings: (settings: ChatSettings) => Promise<void>;
+  savePreset: (name: string, settings: ChatSettings) => Promise<void>;
+  deletePreset: (id: string) => Promise<void>;
 }
 
 /** Look up a character by id, falling back to the built-in for `kind`. */
@@ -45,20 +55,29 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   defaultModelId: null,
   characters: [],
   defaultPersonaId: repo.BUILTIN_USER_ID,
+  lastPartnerId: repo.BUILTIN_ASSISTANT_ID,
+  presets: [],
+  defaultSettings: DEFAULT_SETTINGS,
 
   refresh: async () => {
     const db = await getDb();
-    const [chats, models, preferred, characters, persona] = await Promise.all([
+    const [chats, models, preferred, characters, persona, lastPartner, presets, defaultSettings] = await Promise.all([
       repo.listChats(db),
       repo.listModels(db),
       repo.getPref(db, repo.PREF_DEFAULT_MODEL),
       repo.listCharacters(db),
       repo.getPref(db, repo.PREF_DEFAULT_PERSONA),
+      repo.getPref(db, repo.PREF_LAST_PARTNER),
+      repo.listPresets(db),
+      repo.getDefaultSettings(db),
     ]);
     // Preferred model: the saved one if still installed, else the first installed.
     const defaultModelId = models.some((m) => m.id === preferred) ? preferred : (models[0]?.id ?? null);
     const defaultPersonaId = characters.some((c) => c.id === persona && c.kind === 'user') ? persona! : repo.BUILTIN_USER_ID;
-    set({ ready: true, chats, models, defaultModelId, characters, defaultPersonaId });
+    const lastPartnerId = characters.some((c) => c.id === lastPartner && c.kind === 'assistant')
+      ? lastPartner!
+      : repo.BUILTIN_ASSISTANT_ID;
+    set({ ready: true, chats, models, defaultModelId, characters, defaultPersonaId, lastPartnerId, presets, defaultSettings });
   },
 
   setDefaultModel: async (id) => {
@@ -96,5 +115,25 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   setDefaultPersona: async (id) => {
     await repo.setPref(await getDb(), repo.PREF_DEFAULT_PERSONA, id === repo.BUILTIN_USER_ID ? null : id);
     set({ defaultPersonaId: id });
+  },
+
+  setLastPartner: async (id) => {
+    set({ lastPartnerId: id });
+    await repo.setPref(await getDb(), repo.PREF_LAST_PARTNER, id === repo.BUILTIN_ASSISTANT_ID ? null : id);
+  },
+
+  setDefaultSettings: async (settings) => {
+    set({ defaultSettings: settings });
+    await repo.setDefaultSettings(await getDb(), settings);
+  },
+
+  savePreset: async (name, settings) => {
+    await repo.createPreset(await getDb(), name, settings);
+    await get().refresh();
+  },
+
+  deletePreset: async (id) => {
+    await repo.deletePreset(await getDb(), id);
+    await get().refresh();
   },
 }));

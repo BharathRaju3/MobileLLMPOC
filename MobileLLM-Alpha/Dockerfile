@@ -89,14 +89,11 @@ ARG VARIANT=release
 ARG GRADLE_DIST_BASE=https://services.gradle.org/distributions
 COPY . .
 # Generate the native project from app.json + config plugins (android/ is never
-# copied in; see .dockerignore), then build only arm64-v8a: LiteRT-LM is
-# arm64-only, and one ABI keeps the APK small (NFR #47).
+# copied in; see .dockerignore). The Gradle settings (arm64-v8a only, heap,
+# download retries) come from plugins/with-android-build.js, shared with EAS.
+# Only the Gradle download source below is specific to this Docker build.
 RUN npx expo prebuild --platform android --clean --no-install \
- && sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g/' android/gradle.properties \
- && sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties \
- && printf '\norg.gradle.java.installations.auto-download=false\n' >> android/gradle.properties \
- # Flaky networks drop Maven downloads mid-handshake: retry more, with longer backoff
- && printf 'systemProp.org.gradle.internal.repository.max.retries=8\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\nsystemProp.org.gradle.internal.http.connectionTimeout=120000\nsystemProp.org.gradle.internal.http.socketTimeout=120000\n' >> android/gradle.properties \
+ && grep -q '^reactNativeArchitectures=arm64-v8a$' android/gradle.properties \
  && WRAPPER=android/gradle/wrapper/gradle-wrapper.properties \
  && DIST=$(sed -n 's#^distributionUrl=.*/##p' $WRAPPER) \
  && SHA=$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/${DIST}.sha256") \

@@ -2,12 +2,13 @@
  * In-memory LLMEngine for unit tests (and a proof the engine is swappable).
  * Replies are `reply(userText, context)`; tokens are streamed word by word.
  */
-import type { ChatMessage, GenerationResult, LLMEngine, LoadOptions, LoadResult } from './types';
+import type { ChatMessage, ConversationSetup, GenerationResult, LLMEngine, LoadOptions, LoadResult, Sampler } from './types';
 
 export class MockEngine implements LLMEngine {
   loadedPath: string | null = null;
   context: ChatMessage[] = [];
   systemPrompt: string | undefined;
+  sampler: Sampler | undefined;
   setContextCalls = 0;
   sent: string[] = [];
   /** When set, send() waits on this before streaming (lets tests call stop() mid-generation). */
@@ -33,10 +34,11 @@ export class MockEngine implements LLMEngine {
     return this.loadedPath !== null;
   }
 
-  setContext(history: ChatMessage[], systemPrompt?: string): void {
+  setContext(history: ChatMessage[], setup: ConversationSetup = {}): void {
     this.setContextCalls++;
     this.context = history.map((m) => ({ ...m }));
-    this.systemPrompt = systemPrompt;
+    this.systemPrompt = setup.systemPrompt;
+    this.sampler = setup.sampler;
   }
 
   async send(text: string, onToken: (token: string) => void): Promise<GenerationResult> {
