@@ -1,0 +1,5 @@
+# patch-package patches must keep LF line endings or they fail to apply in Linux builds
+*.patch text eol=lf
+# Shell scripts and Dockerfiles run in Linux containers
+*.sh text eol=lf
+Dockerfile text eol=lf

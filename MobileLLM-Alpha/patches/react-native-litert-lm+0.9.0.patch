@@ -1,0 +1,14 @@
+diff --git a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt b/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
+index df247c8..2a41c2c 100644
+--- a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
++++ b/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
+@@ -1038,6 +1038,9 @@ class HybridLiteRTLM : HybridLiteRTLMSpec() {
+                 topK = topK,
+                 topP = topP.toDouble(),
+                 temperature = temperature.toDouble(),
++                // A fresh seed per conversation: the SDK default (0) makes every
++                // regenerate after a conversation reset repeat the same reply.
++                seed = kotlin.random.Random.nextInt(),
+             ),
+             systemInstruction = (systemPromptOverride ?: systemPrompt)
+                 ?.let { Contents.of(Content.Text(it)) },
