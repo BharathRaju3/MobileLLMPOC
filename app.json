@@ -38,14 +38,7 @@
         }
       ],
       "expo-sqlite",
-      [
-        "expo-build-properties",
-        {
-          "android": {
-            "minSdkVersion": 31
-          }
-        }
-      ],
+      "expo-build-properties",
       "react-native-litert-lm"
     ],
     "experiments": {

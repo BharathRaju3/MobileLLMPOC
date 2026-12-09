@@ -26,6 +26,8 @@ ARG ANDROID_CMDLINE_TOOLS=17093898
 ARG ANDROID_PLATFORM=android-36
 ARG ANDROID_BUILD_TOOLS=36.0.0
 ARG ANDROID_NDK=27.1.12297006
+# react-native-litert-lm sets no ndkVersion, so AGP 8.12 uses its default NDK
+ARG ANDROID_NDK_LITERT=27.0.12077973
 ARG ANDROID_CMAKE=3.22.1
 
 ENV ANDROID_HOME=/opt/android-sdk \
@@ -58,6 +60,7 @@ RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
       "platforms;${ANDROID_PLATFORM}" \
       "build-tools;${ANDROID_BUILD_TOOLS}" \
       "ndk;${ANDROID_NDK}" \
+      "ndk;${ANDROID_NDK_LITERT}" \
       "cmake;${ANDROID_CMAKE}" > /dev/null \
  && adb --version
 
