@@ -44,6 +44,25 @@ export default function ChatBox({
     setInput('');
   };
 
+  const sendButton = generating ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Stop generating"
+      onPress={onStop}
+      style={[styles.send, { backgroundColor: theme.text }]}>
+      <Ionicons name="stop" size={18} color={theme.background} />
+    </Pressable>
+  ) : (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Send message"
+      accessibilityState={{ disabled: !canSend }}
+      onPress={send}
+      style={[styles.send, { backgroundColor: canSend ? theme.accent : theme.backgroundSelected }]}>
+      <Ionicons name="arrow-up" size={20} color={canSend ? theme.onAccent : theme.textSecondary} />
+    </Pressable>
+  );
+
   return (
     <View
       style={[
@@ -56,9 +75,9 @@ export default function ChatBox({
           {generating ? 'Model busy: writing a reply. Tap stop to end it early.' : disabledReason}
         </ThemedText>
       )}
-      <View style={[styles.box, { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.box, !accessory && styles.inline, { backgroundColor: theme.backgroundElement }]}>
         <TextInput
-          style={[styles.input, { color: theme.text }]}
+          style={[styles.input, !accessory && styles.inlineInput, { color: theme.text }]}
           placeholder={placeholder}
           placeholderTextColor={theme.textSecondary}
           value={input}
@@ -69,26 +88,11 @@ export default function ChatBox({
           selectionColor={theme.accent}
           accessibilityLabel="Message"
         />
-        <View style={styles.row}>
-          <View style={styles.accessory}>{accessory}</View>
-          {generating ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Stop generating"
-              onPress={onStop}
-              style={[styles.send, { backgroundColor: theme.text }]}>
-              <Ionicons name="stop" size={18} color={theme.background} />
-            </Pressable>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Send message"
-              accessibilityState={{ disabled: !canSend }}
-              onPress={send}
-              style={[styles.send, { backgroundColor: canSend ? theme.accent : theme.backgroundSelected }]}>
-              <Ionicons name="arrow-up" size={20} color={canSend ? theme.onAccent : theme.textSecondary} />
-            </Pressable>
-          )}
+        {/* With an accessory (home screen) the buttons get their own row;
+            without one (chat page) Send sits beside the input, at its bottom. */}
+        <View style={accessory ? styles.row : undefined}>
+          {accessory && <View style={styles.accessory}>{accessory}</View>}
+          {sendButton}
         </View>
       </View>
     </View>
@@ -101,6 +105,9 @@ const styles = StyleSheet.create({
   box: { borderRadius: 24, paddingLeft: Spacing.three, paddingRight: Spacing.one, paddingVertical: Spacing.one },
   input: { fontSize: 16, maxHeight: 140, minHeight: 40, paddingVertical: Spacing.two, textAlignVertical: 'top' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  inline: { flexDirection: 'row', alignItems: 'flex-end' },
+  // Same height as the send button (40 + 2×4 margin) so one line of text is centred on it
+  inlineInput: { flex: 1, minHeight: 48, textAlignVertical: 'center' },
   accessory: { flex: 1, flexDirection: 'row' },
   send: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', margin: 4 },
 });

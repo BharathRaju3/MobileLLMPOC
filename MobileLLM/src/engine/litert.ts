@@ -71,9 +71,21 @@ export class LiteRTEngine implements LLMEngine {
 
     let preferred: Backend = 'cpu';
     try {
-      const rec = recommendBackend(await inspectModel(modelPath), { device: getDeviceInfo() });
+      const info = await inspectModel(modelPath);
+      const device = getDeviceInfo();
+      const rec = recommendBackend(info, { device });
       if (!rec.compatible) throw new EngineError(`This model can't run on this phone: ${rec.reason}`, 'UNSUPPORTED');
       preferred = rec.backend;
+      // recommendBackend follows the bundle's declared order, and bundles
+      // without metadata (e.g. AI Edge Gallery's) get "cpu". When the phone
+      // has a GPU driver and the bundle allows GPU (or says nothing), try GPU
+      // first: it is much faster, and the CPU retry below covers failures.
+      const declared = info.backends.text;
+      if (device.gpuAvailable && (declared.length === 0 || rec.candidates.includes('gpu'))) preferred = 'gpu';
+      console.log(
+        `[engine] backends declared=[${declared.join(',')}] gpuAvailable=${device.gpuAvailable} ` +
+          `recommended=${rec.backend} trying=${preferred}`,
+      );
     } catch (e) {
       if (e instanceof EngineError) throw e;
       throw toEngineError(e, 'inspect');
