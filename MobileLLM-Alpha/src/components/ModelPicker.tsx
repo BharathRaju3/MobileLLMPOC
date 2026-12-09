@@ -96,7 +96,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     paddingHorizontal: 12,
     minHeight: 36,
-    maxWidth: 220,
+    maxWidth: 170,
   },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: Spacing.four },
   sheet: { borderRadius: Spacing.three, paddingVertical: Spacing.two, maxHeight: '70%' },

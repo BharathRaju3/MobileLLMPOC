@@ -2,15 +2,17 @@
  * My Chats, as sketched in Project_Docs/UI_UX/Untitled drawing.jpg:
  *
  *   My Chats                         …
- *   ┌ Start a New Chat…             ┐
- *   └        [Selected Model …] [Send]
+ *   ┌ Start a New Chat…                         ┐
+ *   └ [Character ▾] [Selected Model ▾]   [Send] ┘
  *   Or Continue…
  *   ┌ previous chats                 ┐
  */
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
+import Avatar from '@/components/Avatar';
+import CharacterPicker from '@/components/CharacterPicker';
 import ChatBox from '@/components/ChatBox';
 import ModelPicker from '@/components/ModelPicker';
 import { ThemedText } from '@/components/themed-text';
@@ -21,7 +23,7 @@ import * as repo from '@/db/repo';
 import { useTheme } from '@/hooks/use-theme';
 import { useChat } from '@/state/chat';
 import { useEngine } from '@/state/engine';
-import { useLibrary } from '@/state/library';
+import { characterOf, useLibrary } from '@/state/library';
 import type { ChatListItem } from '@/types/ChatTypes';
 
 function when(ts: number): string {
@@ -35,6 +37,7 @@ function when(ts: number): string {
 
 function ChatTile({ chat, modelName }: { chat: ChatListItem; modelName: string | null }) {
   const theme = useTheme();
+  const partner = useLibrary((s) => characterOf(s.characters, chat.partnerId, 'assistant'));
   const deleteChat = useLibrary((s) => s.deleteChat);
   const confirmDelete = () =>
     Alert.alert('Delete this chat?', `"${chat.title}" will be deleted. This can't be undone.`, [
@@ -49,6 +52,7 @@ function ChatTile({ chat, modelName }: { chat: ChatListItem; modelName: string |
       onPress={() => router.push({ pathname: '/chat/[id]', params: { id: chat.id } })}
       onLongPress={confirmDelete}
       style={({ pressed }) => [styles.tile, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement }]}>
+      {partner && <Avatar name={partner.name} uri={partner.avatarUri} size={44} />}
       <View style={styles.tileBody}>
         <View style={styles.tileTop}>
           <ThemedText type="smallBold" numberOfLines={1} style={{ flex: 1 }}>
@@ -77,10 +81,12 @@ export default function ChatsScreen() {
   const defaultModelId = useLibrary((s) => s.defaultModelId);
   const setDefaultModel = useLibrary((s) => s.setDefaultModel);
   const generating = useEngine((s) => s.generating);
+  const [partnerId, setPartnerId] = useState<string>(repo.BUILTIN_ASSISTANT_ID);
 
   const start = async (text: string) => {
     if (!defaultModelId) return;
-    const chat = await repo.createChat(await getDb(), { modelId: defaultModelId });
+    const chat = await repo.createChat(await getDb(), { modelId: defaultModelId, partnerId });
+    await useLibrary.getState().refresh(); // so the chat page finds its partner at once
     await useChat.getState().open(chat.id);
     router.push({ pathname: '/chat/[id]', params: { id: chat.id } });
     void useChat.getState().send(text); // waits for the model to load if needed
@@ -102,7 +108,12 @@ export default function ChatsScreen() {
           }
           placeholder="Start a new chat…"
           insetBottom={false}
-          accessory={<ModelPicker selectedId={defaultModelId} onSelect={setDefaultModel} />}
+          accessory={
+            <View style={styles.pickers}>
+              <CharacterPicker selectedId={partnerId} onSelect={setPartnerId} />
+              <ModelPicker selectedId={defaultModelId} onSelect={setDefaultModel} />
+            </View>
+          }
         />
       </View>
       {chats.length > 0 && (
@@ -115,7 +126,10 @@ export default function ChatsScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
-      <ScreenHeader title="My Chats" />
+      <ScreenHeader
+        title="My Chats"
+        right={<IconButton icon="settings-outline" label="Settings" size={24} onPress={() => router.push('/settings')} />}
+      />
       <FlatList
         data={chats}
         keyExtractor={(c) => c.id}
@@ -143,6 +157,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three,
     borderRadius: Spacing.three,
   },
-  tileBody: { flex: 1, gap: 2 },
+  tileBody: { flex: 1, gap: 2, marginLeft: Spacing.three },
+  pickers: { flexDirection: 'row', gap: 6, flexShrink: 1, flexWrap: 'wrap' },
   tileTop: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });

@@ -1,5 +1,5 @@
 import * as repo from '@/db/repo';
-import { migrate } from '@/db/schema';
+import { migrate, SCHEMA_VERSION } from '@/db/schema';
 import { activeMessage } from '@/types/ChatTypes';
 
 import { memoryDb, rawMemoryDb } from './helpers/memoryDb';
@@ -10,7 +10,7 @@ describe('schema', () => {
     await migrate(db);
     await migrate(db);
     const v = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
-    expect(v?.user_version).toBe(1);
+    expect(v?.user_version).toBe(SCHEMA_VERSION);
   });
 
   it('marks replies interrupted by an app kill as stopped (crash recovery)', async () => {

@@ -71,6 +71,8 @@ export default function RootLayout() {
         <Stack screenOptions={{ contentStyle: { backgroundColor: colors.background } }}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="chat/[id]" options={{ title: '' }} />
+          <Stack.Screen name="character/[id]" options={{ title: '' }} />
+          <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         </Stack>
       ) : state instanceof Error ? (
         <View style={[styles.center, { backgroundColor: colors.background }]}>

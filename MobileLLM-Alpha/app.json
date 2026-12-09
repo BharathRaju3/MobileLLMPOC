@@ -39,7 +39,15 @@
       ],
       "expo-sqlite",
       "expo-build-properties",
-      "react-native-litert-lm"
+      "react-native-litert-lm",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to use a photo as a character or persona picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

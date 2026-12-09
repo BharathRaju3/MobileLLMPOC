@@ -10,6 +10,7 @@
  * No React here: this is unit-tested against MockEngine + node:sqlite.
  */
 import type { Db } from '@/db/db';
+import { systemPromptFor } from '@/chat/persona';
 import * as repo from '@/db/repo';
 import type { EngineManager } from '@/engine/manager';
 import type { ChatMessage } from '@/engine/types';
@@ -47,15 +48,19 @@ async function generate(
   let text = '';
   deps.onStream?.(req.target.id, prefix);
   try {
+    // Read the members each time: the user may have edited a character or
+    // switched persona since the last reply. A changed prompt changes the key,
+    // so the engine rebuilds its conversation.
+    const systemPrompt = systemPromptFor(await repo.getChatMembers(deps.db, chat.id), chat.systemPrompt);
     const result = await deps.engine.generate(
-      chat.id + '\n' + (chat.systemPrompt ?? ''),
+      chat.id + '\n' + (systemPrompt ?? ''),
       req.history,
       req.prompt,
       (token) => {
         text += token;
         deps.onStream?.(req.target.id, prefix + text);
       },
-      chat.systemPrompt ?? undefined,
+      systemPrompt,
     );
     await repo.updateMessage(deps.db, req.target.id, {
       content: prefix + result.text,

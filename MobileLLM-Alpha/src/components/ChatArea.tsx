@@ -15,7 +15,7 @@ import type { Turn } from '@/types/ChatTypes';
 /** Show "jump to latest" once the user has scrolled this far up (PRD story B22). */
 const JUMP_THRESHOLD_PX = 600;
 
-export default function ChatArea({ assistantName }: { assistantName: string }) {
+export default function ChatArea() {
   const theme = useTheme();
   const turns = useChat((s) => s.turns);
   const list = useRef<FlatList<Turn>>(null);
@@ -30,7 +30,7 @@ export default function ChatArea({ assistantName }: { assistantName: string }) {
         inverted
         data={data}
         keyExtractor={(t) => t.id}
-        renderItem={({ item }) => <Chatbubble turn={item} isLast={item.id === lastId} assistantName={assistantName} />}
+        renderItem={({ item }) => <Chatbubble turn={item} isLast={item.id === lastId} />}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"

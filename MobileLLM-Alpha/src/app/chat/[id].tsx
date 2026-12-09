@@ -8,6 +8,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useEffect } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, StyleSheet, View } from 'react-native';
 
+import Avatar from '@/components/Avatar';
 import ChatArea from '@/components/ChatArea';
 import ChatBox from '@/components/ChatBox';
 import ModelPicker from '@/components/ModelPicker';
@@ -17,7 +18,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { engine, useEngine } from '@/state/engine';
 import { useChat } from '@/state/chat';
-import { useLibrary } from '@/state/library';
+import { characterOf, useLibrary } from '@/state/library';
 
 export default function ChatPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -29,6 +30,9 @@ export default function ChatPage() {
   const error = useChat((s) => s.error);
   const { send, stop, setModel } = useChat.getState();
   const models = useLibrary((s) => s.models);
+  const partner = useLibrary((s) =>
+    characterOf(s.characters, s.chats.find((c) => c.id === chat?.id)?.partnerId ?? null, 'assistant'),
+  );
   const { loadedModelId, loadingModelId, loadError, generating } = useEngine();
 
   useEffect(() => {
@@ -52,6 +56,21 @@ export default function ChatPage() {
       <Stack.Screen
         options={{
           title: chat?.title ?? '',
+          headerTitle: () => (
+            <View style={styles.headerTitle}>
+              {partner && <Avatar name={partner.name} uri={partner.avatarUri} size={32} />}
+              <View style={{ flexShrink: 1 }}>
+                <ThemedText type="smallBold" numberOfLines={1}>
+                  {chat?.title ?? ''}
+                </ThemedText>
+                {partner && (
+                  <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 12 }}>
+                    with {partner.name}
+                  </ThemedText>
+                )}
+              </View>
+            </View>
+          ),
           headerRight: () =>
             model ? (
               <View style={styles.headerModel}>
@@ -88,7 +107,7 @@ export default function ChatPage() {
         )}
         {error && <Banner color="danger" text={error} />}
 
-        <ChatArea assistantName={model?.name ?? 'Assistant'} />
+        <ChatArea />
         <ChatBox onSend={(t) => void send(t)} onStop={stop} generating={busy} disabledReason={busy ? null : disabledReason} />
       </KeyboardAvoidingView>
     </View>
@@ -96,6 +115,7 @@ export default function ChatPage() {
 }
 
 const styles = StyleSheet.create({
+  headerTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, maxWidth: 200 },
   screen: { flex: 1 },
   headerModel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },

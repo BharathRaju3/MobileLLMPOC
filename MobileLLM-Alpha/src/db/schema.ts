@@ -52,15 +52,45 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+
+  /* 2: characters (ER diagram: character, charRoleInChat, Partner & User) */ `
+  CREATE TABLE characters (
+    id          TEXT PRIMARY KEY NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('assistant', 'user')),
+    name        TEXT NOT NULL,
+    definition  TEXT NOT NULL DEFAULT '',
+    avatar_uri  TEXT,
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  INSERT INTO characters (id, kind, name, builtin, created_at, updated_at) VALUES
+    ('assistant', 'assistant', 'Assistant', 1, 0, 0),
+    ('you',       'user',      'You',       1, 0, 0);
+
+  CREATE TABLE chat_members (
+    chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    role         TEXT NOT NULL CHECK (role IN ('partner', 'user')),
+    character_id TEXT NOT NULL REFERENCES characters(id),
+    PRIMARY KEY (chat_id, role)
+  );
+  CREATE INDEX chat_members_character ON chat_members(character_id);
+  INSERT INTO chat_members (chat_id, role, character_id) SELECT id, 'partner', 'assistant' FROM chats;
+  INSERT INTO chat_members (chat_id, role, character_id) SELECT id, 'user', 'you' FROM chats;
+
+  ALTER TABLE turns ADD COLUMN character_id TEXT REFERENCES characters(id) ON DELETE SET NULL;
+  UPDATE turns SET character_id = CASE role WHEN 'user' THEN 'you' ELSE 'assistant' END;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-export async function migrate(db: Db): Promise<void> {
+/** Bring the database up to date. `to` stops at an older version (tests of upgrades). */
+export async function migrate(db: Db, to: number = MIGRATIONS.length): Promise<void> {
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
   let version = row?.user_version ?? 0;
-  while (version < MIGRATIONS.length) {
+  while (version < to) {
     const sql = MIGRATIONS[version];
     const next = version + 1;
     await db.withTransactionAsync(async () => {

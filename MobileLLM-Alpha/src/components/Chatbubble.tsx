@@ -1,27 +1,27 @@
 /**
  * One turn, laid out as in Project_Docs/UI_UX/ChatPageArchitecture.jpg:
  *
- *   [PFP] Name
+ *   [PFP] Name                (the character who wrote the turn)
  *   Message
  *   < i/n >  ↻  ⧉        (bubble options)
  */
 import * as Clipboard from 'expo-clipboard';
-import { Image } from 'expo-image';
 import { memo } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import Avatar from '@/components/Avatar';
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useChat } from '@/state/chat';
+import { characterOf, useLibrary } from '@/state/library';
 import { activeMessage, type Turn } from '@/types/ChatTypes';
 
 interface Props {
   turn: Turn;
   /** Latest turn in the chat: only it can be regenerated or continued. */
   isLast: boolean;
-  assistantName: string;
 }
 
 /** The text of a message, or the live stream while it's being written. */
@@ -36,8 +36,9 @@ function MessageText({ messageId, content, color }: { messageId: string; content
   );
 }
 
-function Chatbubble({ turn, isLast, assistantName }: Props) {
+function Chatbubble({ turn, isLast }: Props) {
   const theme = useTheme();
+  const author = useLibrary((s) => characterOf(s.characters, turn.characterId, turn.role === 'user' ? 'user' : 'assistant'));
   const busy = useChat((s) => s.busy);
   const { regenerate, continueReply, retry, discard, showVariant } = useChat.getState();
   const message = activeMessage(turn);
@@ -58,11 +59,11 @@ function Chatbubble({ turn, isLast, assistantName }: Props) {
             ? { backgroundColor: theme.bubbleUser, borderBottomRightRadius: 4 }
             : { backgroundColor: theme.bubbleAssistant, borderBottomLeftRadius: 4 },
         ]}>
-        {!isUser && (
+        {!isUser && author && (
           <View style={styles.topBar}>
-            <Image source={require('@/assets/images/smiley.webp')} style={styles.pfp} contentFit="cover" />
+            <Avatar name={author.name} uri={author.avatarUri} size={24} />
             <ThemedText type="smallBold" style={{ color: theme.textSecondary }}>
-              {assistantName}
+              {author.name}
             </ThemedText>
           </View>
         )}
@@ -121,7 +122,6 @@ const styles = StyleSheet.create({
   rowAssistant: { alignItems: 'flex-start' },
   bubble: { maxWidth: '88%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18 },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginBottom: Spacing.one },
-  pfp: { width: 22, height: 22, borderRadius: 11 },
   messageText: { fontSize: 16, lineHeight: 23, fontWeight: 400 },
   thinking: { alignSelf: 'flex-start', marginVertical: 4 },
   note: { marginTop: Spacing.one, fontStyle: 'italic' },

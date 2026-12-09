@@ -3,10 +3,11 @@
  *
  *   chat 1──* turn 1──* message      (turn.activeMessageId = the variant shown, "< i/n >")
  *   chat *──1 model                  (llmUsed)
- *   preferences: key/value           (preferred LLM, …)
+ *   chat *──* character              (charRoleInChat: one partner, one user persona)
+ *   turn *──1 character              (Partner & User: who wrote the turn)
+ *   preferences: key/value           (preferred LLM, default persona, …)
  *
- * The diagram's `character` entity (personas) is out of scope for V1 per the
- * charter, so a turn carries a role instead of a character id.
+ * A turn keeps its role too: the model needs user/assistant, whoever plays them.
  *
  * IDs are UUIDv7: they sort by creation time, so ORDER BY id is chronological.
  */
@@ -31,6 +32,8 @@ export interface Turn {
   id: string;
   chatId: string;
   role: Role;
+  /** Who wrote it; null if that character was deleted (show the built-in one). */
+  characterId: string | null;
   activeMessageId: string | null;
   createdAt: number;
   /** All variants, oldest first. */
@@ -48,6 +51,33 @@ export interface Chat {
 
 export interface ChatListItem extends Chat {
   lastMessage: string | null;
+  /** The character the user is chatting with. */
+  partnerId: string;
+}
+
+/** 'assistant': a character the model plays. 'user': a persona the user plays. */
+export type CharacterKind = 'assistant' | 'user';
+
+export interface Character {
+  id: string;
+  kind: CharacterKind;
+  name: string;
+  /** Personality and instructions (assistant) or what the model should know about the user (persona). */
+  definition: string;
+  /** file:// URI of the square picture in app storage, or null for initials. */
+  avatarUri: string | null;
+  /** The two built-ins (Assistant, You) can be edited but not deleted. */
+  builtin: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MemberRole = 'partner' | 'user';
+
+/** The two characters in a chat. */
+export interface ChatMembers {
+  partner: Character;
+  user: Character;
 }
 
 export type ModelSource = 'catalog' | 'imported';

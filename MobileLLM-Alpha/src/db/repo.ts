@@ -6,10 +6,14 @@ import { uuidv7 } from 'uuidv7';
 
 import type { GenerationStats } from '@/engine/types';
 import type {
+  Character,
+  CharacterKind,
   Chat,
   ChatListItem,
+  ChatMembers,
   InstalledModel,
   Message,
+  MemberRole,
   MessageStatus,
   ModelSource,
   Role,
@@ -35,6 +39,7 @@ interface TurnRow {
   chat_id: string;
   role: Role;
   active_message_id: string | null;
+  character_id: string | null;
   created_at: number;
 }
 interface MessageRow {
@@ -56,6 +61,28 @@ interface ModelRow {
   size_bytes: number;
   created_at: number;
 }
+
+interface CharacterRow {
+  id: string;
+  kind: CharacterKind;
+  name: string;
+  definition: string;
+  avatar_uri: string | null;
+  builtin: number;
+  created_at: number;
+  updated_at: number;
+}
+
+const toCharacter = (r: CharacterRow): Character => ({
+  id: r.id,
+  kind: r.kind,
+  name: r.name,
+  definition: r.definition,
+  avatarUri: r.avatar_uri,
+  builtin: r.builtin === 1,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
 
 const toChat = (r: ChatRow): Chat => ({
   id: r.id,
@@ -98,7 +125,10 @@ export function titleFrom(text: string): string {
   return line.length > 40 ? `${line.slice(0, 39).trimEnd()}…` : line;
 }
 
-export async function createChat(db: Db, opts: { modelId: string | null; title?: string }): Promise<Chat> {
+export async function createChat(
+  db: Db,
+  opts: { modelId: string | null; title?: string; partnerId?: string; personaId?: string },
+): Promise<Chat> {
   const t = now();
   const chat: Chat = {
     id: uuidv7(),
@@ -108,10 +138,15 @@ export async function createChat(db: Db, opts: { modelId: string | null; title?:
     createdAt: t,
     updatedAt: t,
   };
-  await db.runAsync(
-    'INSERT INTO chats (id, title, model_id, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [chat.id, chat.title, chat.modelId, chat.systemPrompt, chat.createdAt, chat.updatedAt],
-  );
+  const personaId = opts.personaId ?? (await getPref(db, PREF_DEFAULT_PERSONA)) ?? BUILTIN_USER_ID;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'INSERT INTO chats (id, title, model_id, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [chat.id, chat.title, chat.modelId, chat.systemPrompt, chat.createdAt, chat.updatedAt],
+    );
+    await setMember(db, chat.id, 'partner', opts.partnerId ?? BUILTIN_ASSISTANT_ID);
+    await setMember(db, chat.id, 'user', personaId);
+  });
   return chat;
 }
 
@@ -122,14 +157,19 @@ export async function getChat(db: Db, id: string): Promise<Chat | null> {
 
 /** Most recently used first, with the last shown message as a preview. */
 export async function listChats(db: Db): Promise<ChatListItem[]> {
-  const rows = await db.getAllAsync<ChatRow & { last_message: string | null }>(
+  const rows = await db.getAllAsync<ChatRow & { last_message: string | null; partner_id: string | null }>(
     `SELECT c.*,
        (SELECT m.content FROM turns t JOIN messages m ON m.id = t.active_message_id
-         WHERE t.chat_id = c.id ORDER BY t.id DESC LIMIT 1) AS last_message
+         WHERE t.chat_id = c.id ORDER BY t.id DESC LIMIT 1) AS last_message,
+       (SELECT character_id FROM chat_members WHERE chat_id = c.id AND role = 'partner') AS partner_id
      FROM chats c ORDER BY c.updated_at DESC, c.id DESC`,
     [],
   );
-  return rows.map((r) => ({ ...toChat(r), lastMessage: r.last_message }));
+  return rows.map((r) => ({
+    ...toChat(r),
+    lastMessage: r.last_message,
+    partnerId: r.partner_id ?? BUILTIN_ASSISTANT_ID,
+  }));
 }
 
 export async function deleteChat(db: Db, id: string): Promise<void> {
@@ -162,13 +202,17 @@ export async function loadTurns(db: Db, chatId: string): Promise<Turn[]> {
     id: t.id,
     chatId: t.chat_id,
     role: t.role,
+    characterId: t.character_id,
     activeMessageId: t.active_message_id,
     createdAt: t.created_at,
     messages: byTurn.get(t.id) ?? [],
   }));
 }
 
-/** A new turn holding one message, which becomes its active message. */
+/**
+ * A new turn holding one message, which becomes its active message. Its
+ * character is the chat's current member for that role.
+ */
 export async function addTurn(
   db: Db,
   chatId: string,
@@ -189,13 +233,11 @@ export async function addTurn(
     updatedAt: t,
   };
   await db.withTransactionAsync(async () => {
-    await db.runAsync('INSERT INTO turns (id, chat_id, role, active_message_id, created_at) VALUES (?, ?, ?, ?, ?)', [
-      turnId,
-      chatId,
-      role,
-      message.id,
-      t,
-    ]);
+    await db.runAsync(
+      `INSERT INTO turns (id, chat_id, role, active_message_id, created_at, character_id)
+       VALUES (?, ?, ?, ?, ?, (SELECT character_id FROM chat_members WHERE chat_id = ? AND role = ?))`,
+      [turnId, chatId, role, message.id, t, chatId, role === 'user' ? 'user' : 'partner'],
+    );
     await insertMessage(db, message);
     // Title a new chat after its first user message.
     if (role === 'user') {
@@ -207,7 +249,16 @@ export async function addTurn(
     }
     await touchChat(db, chatId);
   });
-  return { id: turnId, chatId, role, activeMessageId: message.id, createdAt: t, messages: [message] };
+  const row = await db.getFirstAsync<{ character_id: string | null }>('SELECT character_id FROM turns WHERE id = ?', [turnId]);
+  return {
+    id: turnId,
+    chatId,
+    role,
+    characterId: row?.character_id ?? null,
+    activeMessageId: message.id,
+    createdAt: t,
+    messages: [message],
+  };
 }
 
 async function insertMessage(db: Db, m: Message): Promise<void> {
@@ -272,6 +323,109 @@ export async function deleteMessage(db: Db, messageId: string): Promise<void> {
   });
 }
 
+// ----------------------------------------------------------- characters -----
+
+export const BUILTIN_ASSISTANT_ID = 'assistant';
+export const BUILTIN_USER_ID = 'you';
+
+/** Built-ins first, then by name. */
+export async function listCharacters(db: Db, kind?: CharacterKind): Promise<Character[]> {
+  const rows = kind
+    ? await db.getAllAsync<CharacterRow>(
+        'SELECT * FROM characters WHERE kind = ? ORDER BY builtin DESC, name COLLATE NOCASE, id',
+        [kind],
+      )
+    : await db.getAllAsync<CharacterRow>('SELECT * FROM characters ORDER BY builtin DESC, name COLLATE NOCASE, id', []);
+  return rows.map(toCharacter);
+}
+
+export async function getCharacter(db: Db, id: string): Promise<Character | null> {
+  const row = await db.getFirstAsync<CharacterRow>('SELECT * FROM characters WHERE id = ?', [id]);
+  return row ? toCharacter(row) : null;
+}
+
+export async function createCharacter(
+  db: Db,
+  c: { kind: CharacterKind; name: string; definition?: string; avatarUri?: string | null },
+): Promise<Character> {
+  const t = now();
+  const character: Character = {
+    id: uuidv7(),
+    kind: c.kind,
+    name: c.name.trim(),
+    definition: (c.definition ?? '').trim(),
+    avatarUri: c.avatarUri ?? null,
+    builtin: false,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await db.runAsync(
+    'INSERT INTO characters (id, kind, name, definition, avatar_uri, builtin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+    [character.id, character.kind, character.name, character.definition, character.avatarUri, t, t],
+  );
+  return character;
+}
+
+export async function updateCharacter(
+  db: Db,
+  id: string,
+  patch: { name: string; definition: string; avatarUri: string | null },
+): Promise<void> {
+  await db.runAsync('UPDATE characters SET name = ?, definition = ?, avatar_uri = ?, updated_at = ? WHERE id = ?', [
+    patch.name.trim(),
+    patch.definition.trim(),
+    patch.avatarUri,
+    now(),
+    id,
+  ]);
+}
+
+/**
+ * Delete a character or persona; built-ins can't be deleted. Chats it was in
+ * switch to the built-in one, and its past turns show the built-in (their
+ * character_id becomes NULL).
+ */
+export async function deleteCharacter(db: Db, id: string): Promise<void> {
+  const c = await getCharacter(db, id);
+  if (!c || c.builtin) return;
+  const fallback = c.kind === 'user' ? BUILTIN_USER_ID : BUILTIN_ASSISTANT_ID;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE chat_members SET character_id = ? WHERE character_id = ?', [fallback, id]);
+    await db.runAsync('DELETE FROM characters WHERE id = ?', [id]);
+    if ((await getPref(db, PREF_DEFAULT_PERSONA)) === id) await setPref(db, PREF_DEFAULT_PERSONA, null);
+  });
+}
+
+async function setMember(db: Db, chatId: string, role: MemberRole, characterId: string): Promise<void> {
+  await db.runAsync(
+    `INSERT INTO chat_members (chat_id, role, character_id) VALUES (?, ?, ?)
+     ON CONFLICT(chat_id, role) DO UPDATE SET character_id = excluded.character_id`,
+    [chatId, role, characterId],
+  );
+}
+
+/** Switch who the user chats with, or who they are, in a chat. Earlier turns keep their author. */
+export async function setChatMember(db: Db, chatId: string, role: MemberRole, characterId: string): Promise<void> {
+  await setMember(db, chatId, role, characterId);
+  await touchChat(db, chatId);
+}
+
+export async function getChatMembers(db: Db, chatId: string): Promise<ChatMembers> {
+  const rows = await db.getAllAsync<CharacterRow & { member_role: MemberRole }>(
+    `SELECT c.*, cm.role AS member_role FROM chat_members cm JOIN characters c ON c.id = cm.character_id
+     WHERE cm.chat_id = ?`,
+    [chatId],
+  );
+  const find = async (role: MemberRole, fallback: string) => {
+    const row = rows.find((r) => r.member_role === role);
+    if (row) return toCharacter(row);
+    const builtin = await getCharacter(db, fallback);
+    if (!builtin) throw new Error(`Built-in character "${fallback}" is missing.`);
+    return builtin;
+  };
+  return { partner: await find('partner', BUILTIN_ASSISTANT_ID), user: await find('user', BUILTIN_USER_ID) };
+}
+
 // --------------------------------------------------------------- models -----
 
 export async function listModels(db: Db): Promise<InstalledModel[]> {
@@ -303,6 +457,8 @@ export async function removeModel(db: Db, id: string): Promise<void> {
 // ---------------------------------------------------------- preferences -----
 
 export const PREF_DEFAULT_MODEL = 'default_model_id';
+/** The persona new chats start with. */
+export const PREF_DEFAULT_PERSONA = 'default_persona_id';
 
 export async function getPref(db: Db, key: string): Promise<string | null> {
   const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM preferences WHERE key = ?', [key]);

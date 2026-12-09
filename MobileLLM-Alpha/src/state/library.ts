@@ -1,20 +1,41 @@
 /**
- * Chats list, installed models and the preferred model, shared by all screens.
+ * Chats list, installed models, characters and personas, and the user's
+ * defaults, shared by all screens.
  */
 import { create } from 'zustand';
 
+import { deleteAvatar } from '@/characters/avatar';
 import { getDb } from '@/db';
 import * as repo from '@/db/repo';
-import type { ChatListItem, InstalledModel } from '@/types/ChatTypes';
+import type { Character, CharacterKind, ChatListItem, InstalledModel } from '@/types/ChatTypes';
+
+export interface CharacterDraft {
+  name: string;
+  definition: string;
+  avatarUri: string | null;
+}
 
 interface LibraryState {
   ready: boolean;
   chats: ChatListItem[];
   models: InstalledModel[];
   defaultModelId: string | null;
+  /** Assistant characters and user personas, built-ins first. */
+  characters: Character[];
+  defaultPersonaId: string;
   refresh: () => Promise<void>;
   setDefaultModel: (id: string | null) => Promise<void>;
   deleteChat: (id: string) => Promise<void>;
+  /** Create (id null) or update a character; resolves to its id. */
+  saveCharacter: (id: string | null, kind: CharacterKind, draft: CharacterDraft) => Promise<string>;
+  deleteCharacter: (id: string) => Promise<void>;
+  setDefaultPersona: (id: string) => Promise<void>;
+}
+
+/** Look up a character by id, falling back to the built-in for `kind`. */
+export function characterOf(characters: Character[], id: string | null, kind: CharacterKind): Character | undefined {
+  const builtin = kind === 'user' ? repo.BUILTIN_USER_ID : repo.BUILTIN_ASSISTANT_ID;
+  return characters.find((c) => c.id === id) ?? characters.find((c) => c.id === builtin);
 }
 
 export const useLibrary = create<LibraryState>((set, get) => ({
@@ -22,17 +43,22 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   chats: [],
   models: [],
   defaultModelId: null,
+  characters: [],
+  defaultPersonaId: repo.BUILTIN_USER_ID,
 
   refresh: async () => {
     const db = await getDb();
-    const [chats, models, preferred] = await Promise.all([
+    const [chats, models, preferred, characters, persona] = await Promise.all([
       repo.listChats(db),
       repo.listModels(db),
       repo.getPref(db, repo.PREF_DEFAULT_MODEL),
+      repo.listCharacters(db),
+      repo.getPref(db, repo.PREF_DEFAULT_PERSONA),
     ]);
     // Preferred model: the saved one if still installed, else the first installed.
     const defaultModelId = models.some((m) => m.id === preferred) ? preferred : (models[0]?.id ?? null);
-    set({ ready: true, chats, models, defaultModelId });
+    const defaultPersonaId = characters.some((c) => c.id === persona && c.kind === 'user') ? persona! : repo.BUILTIN_USER_ID;
+    set({ ready: true, chats, models, defaultModelId, characters, defaultPersonaId });
   },
 
   setDefaultModel: async (id) => {
@@ -43,5 +69,32 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   deleteChat: async (id) => {
     await repo.deleteChat(await getDb(), id);
     await get().refresh();
+  },
+
+  saveCharacter: async (id, kind, draft) => {
+    const db = await getDb();
+    let savedId = id;
+    if (id) {
+      const before = await repo.getCharacter(db, id);
+      await repo.updateCharacter(db, id, draft);
+      if (before && before.avatarUri !== draft.avatarUri) await deleteAvatar(before.avatarUri);
+    } else {
+      savedId = (await repo.createCharacter(db, { kind, ...draft })).id;
+    }
+    await get().refresh();
+    return savedId!;
+  },
+
+  deleteCharacter: async (id) => {
+    const db = await getDb();
+    const c = await repo.getCharacter(db, id);
+    await repo.deleteCharacter(db, id);
+    if (c && !c.builtin) await deleteAvatar(c.avatarUri);
+    await get().refresh();
+  },
+
+  setDefaultPersona: async (id) => {
+    await repo.setPref(await getDb(), repo.PREF_DEFAULT_PERSONA, id === repo.BUILTIN_USER_ID ? null : id);
+    set({ defaultPersonaId: id });
   },
 }));
