@@ -10,13 +10,16 @@
 #
 # metro shares the adb container's network, so `adb reverse` makes the phone's
 # localhost:8081 reach Metro without touching the Windows firewall.
+#
+# Both use the small `devtools` image (Node + platform-tools, ~0.3 GB), not the
+# build toolchain: neither needs the Android SDK, NDK or a JDK.
 
 services:
   adb:
     build:
       context: .
-      target: toolchain
-    image: mobilellm-toolchain
+      target: devtools
+    image: mobilellm-devtools
     command: ["adb", "-a", "nodaemon", "server", "start"]
     ports:
       - "8081:8081"
@@ -26,7 +29,7 @@ services:
     restart: unless-stopped
 
   metro:
-    image: mobilellm-toolchain
+    image: mobilellm-devtools
     depends_on: [adb]
     network_mode: "service:adb"
     working_dir: /app

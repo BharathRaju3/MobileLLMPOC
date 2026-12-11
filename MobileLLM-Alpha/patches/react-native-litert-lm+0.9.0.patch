@@ -1,3 +1,19 @@
+diff --git a/node_modules/react-native-litert-lm/android/build.gradle b/node_modules/react-native-litert-lm/android/build.gradle
+index 9e9e021..a9c5b7c 100644
+--- a/node_modules/react-native-litert-lm/android/build.gradle
++++ b/node_modules/react-native-litert-lm/android/build.gradle
+@@ -18,6 +18,11 @@ android {
+     // The app's compileSdk (React Native 0.88 / Expo SDK 58 use 37, and
+     // dependencies built with it require at least that), never below 36.
+     compileSdk Math.max(rootProject.ext.has("compileSdkVersion") ? rootProject.ext.get("compileSdkVersion") as int : 36, 36)
++    // Build with the app's NDK (React Native's), like the other native modules,
++    // instead of the Android Gradle plugin's default: one NDK in the toolchain.
++    if (rootProject.ext.has("ndkVersion")) {
++        ndkVersion rootProject.ext.get("ndkVersion")
++    }
+     
+     defaultConfig {
+         minSdk 26  // LiteRT-LM requires API 26+
 diff --git a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt b/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
 index df247c8..8718928 100644
 --- a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt

@@ -8,7 +8,12 @@
 #   Dev client APK (loads JS from Metro, hot reload):
 #     docker build --target apk --build-arg VARIANT=debug --output type=local,dest=./dist .
 #
-#   adb + Metro for the phone: see docker-compose.yml.
+#   adb + Metro for the phone: see docker-compose.yml (the small `devtools`
+#   image: no Android SDK).
+#
+# Disk use is kept down on purpose (see README, "Docker disk use"): one NDK,
+# and the Gradle build folders are deleted in the step that creates them, so
+# a build leaves no multi-GB layer behind.
 #
 # Versions follow React Native 0.83 / Expo SDK 55
 # (node_modules/react-native/gradle/libs.versions.toml). JDK 21 because the
@@ -25,9 +30,10 @@ FROM ${JDK_IMAGE} AS toolchain
 ARG ANDROID_CMDLINE_TOOLS=17093898
 ARG ANDROID_PLATFORM=android-36
 ARG ANDROID_BUILD_TOOLS=36.0.0
+# React Native's NDK (node_modules/react-native/gradle/libs.versions.toml).
+# Every native module builds with it, react-native-litert-lm included (it is
+# patched to use the app's ndkVersion), so the toolchain carries one NDK.
 ARG ANDROID_NDK=27.1.12297006
-# react-native-litert-lm sets no ndkVersion, so AGP 8.12 uses its default NDK
-ARG ANDROID_NDK_LITERT=27.0.12077973
 ARG ANDROID_CMAKE=3.22.1
 
 ENV ANDROID_HOME=/opt/android-sdk \
@@ -60,7 +66,6 @@ RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
       "platforms;${ANDROID_PLATFORM}" \
       "build-tools;${ANDROID_BUILD_TOOLS}" \
       "ndk;${ANDROID_NDK}" \
-      "ndk;${ANDROID_NDK_LITERT}" \
       "cmake;${ANDROID_CMAKE}" > /dev/null \
  && adb --version
 
@@ -102,14 +107,41 @@ RUN npx expo prebuild --platform android --clean --no-install \
  && sed -i 's/^networkTimeout=.*/networkTimeout=120000/' $WRAPPER \
  && echo "distributionSha256Sum=${SHA}" >> $WRAPPER \
  && cat $WRAPPER
+# The build folders (~5 GB of intermediates and native objects) are deleted in
+# this same step, after the APK is copied out: a step's files are saved as a
+# cache layer, and the next build never reuses this one (any source change
+# reruns it), so keeping them only fills the disk. Reusable outputs live in
+# the Gradle cache mount, which is kept.
 RUN --mount=type=cache,target=/root/.gradle \
     cd android \
  && TASK="assemble$(echo ${VARIANT} | sed 's/./\U&/')" \
  && ./gradlew --no-daemon --build-cache --continue --console=plain "${TASK}" \
  && mkdir -p /out \
  && cp app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk /out/MobileLLM-Alpha-${VARIANT}.apk \
- && ls -la /out
+ && ls -la /out \
+ && cd /app \
+ && rm -rf android \
+      node_modules/*/android/build node_modules/*/android/.cxx \
+      node_modules/@*/*/android/build node_modules/@*/*/android/.cxx \
+ && du -sh /app
 
 # ---------------------------------------------------------------------- apk --
 FROM scratch AS apk
 COPY --from=build /out/ /
+
+# ----------------------------------------------------------------- devtools --
+# For docker-compose: adb (wireless debugging) and Metro only need Node and
+# Android's platform-tools, not the SDK, NDK and JDKs (~0.3 GB instead of ~6).
+FROM node:${NODE_VERSION}-bookworm-slim AS devtools
+ARG PLATFORM_TOOLS_URL=https://dl.google.com/android/repository/platform-tools-latest-linux.zip
+ENV EXPO_NO_TELEMETRY=1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+ && curl -fsSL -o /tmp/pt.zip "${PLATFORM_TOOLS_URL}" \
+ && unzip -q /tmp/pt.zip -d /opt \
+ && rm /tmp/pt.zip \
+ && apt-get purge -y curl unzip && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s /opt/platform-tools/adb /usr/local/bin/adb \
+ && adb --version
+WORKDIR /app

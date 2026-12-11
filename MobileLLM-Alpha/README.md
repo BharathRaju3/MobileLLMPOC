@@ -13,11 +13,30 @@ Current state: **Android POC** (arm64, Android 12+). Requirements live in `../Pr
 
 No local Android SDK or JDK is needed: everything builds in Docker.
 
+On Windows, one command does the whole thing:
+
+```bat
+scripts\build-apk.bat                 :: release APK
+scripts\build-apk.bat debug           :: dev-client APK
+scripts\build-apk.bat --install       :: …and install it on the USB-connected phone
+```
+
+It starts Docker Desktop if needed, **stops early if a drive is short of
+space** (10 GB free needed where Docker's disk image lives, and where the APK
+goes), builds, and keeps the APK **outside the repo** in
+a `MobileLLM-Builds` folder next to the repo's folder (or `--out DIR`, or the `MOBILELLM_BUILDS`
+environment variable) as
+`MobileLLM-Alpha-<variant>-v<version>-<date>-<commit>.apk`, with a `-latest`
+copy, a `.sha256` file and the build log. `--no-mirror` downloads Gradle from
+gradle.org instead of the mirror.
+
+The same build by hand:
+
 ```bash
 # APK with the JS bundled in (no dev server needed) → dist/MobileLLM-Alpha-release.apk
 docker build --target apk --output type=local,dest=./dist .
 
-# Dev-client APK (loads JS from Metro, hot reload) → dist/MobileLLM-debug.apk
+# Dev-client APK (loads JS from Metro, hot reload) → dist/MobileLLM-Alpha-debug.apk
 docker build --target apk --build-arg VARIANT=debug --output type=local,dest=./dist .
 ```
 
@@ -25,12 +44,49 @@ If downloading Gradle stalls (GitHub's CDN is slow on some networks), add
 `--build-arg GRADLE_DIST_BASE=https://mirrors.cloud.tencent.com/gradle`.
 The download is checked against Gradle's official SHA-256 either way.
 
+### Docker disk use
+
+A build needs the Android SDK, NDK, two JDKs and Gradle's dependencies, so
+Docker's disk grows fast if nothing keeps it in check. On Windows, Docker's
+disk is one file (`docker_data.vhdx`) that **grows but never shrinks on its
+own**, and a full host drive stops the build mid-way with no clear error (the
+engine hangs; Docker's VM log shows `I/O error` on its data disk).
+
+What the Dockerfile does to keep it small:
+
+| Measure | Effect |
+|---|---|
+| One NDK (27.1, React Native's) for every native module; `react-native-litert-lm` is patched to use the app's `ndkVersion` instead of its own default | Toolchain ~3 GB instead of ~5 GB |
+| The Gradle build folders are deleted in the same step that creates them, after the APK is copied out | A build leaves almost nothing behind (before: ~4.7 GB per build) |
+| The Gradle and npm caches are cache mounts, kept between builds | Rebuilds take ~5 min instead of downloading everything again |
+| docker-compose uses a small `devtools` image (Node + platform-tools) | ~0.3 GB instead of the ~6 GB build toolchain |
+
+Housekeeping, when Docker gets big:
+
+```bash
+docker system df                                        # what Docker is using
+docker builder prune -f --filter "type!=exec.cachemount" # old layers; keeps the Gradle/npm caches
+docker builder prune -f --filter "type=exec.cachemount"  # also the Gradle/npm caches (next build is slow)
+```
+
+Pruning frees space *inside* the disk file only. To give it back to Windows,
+quit Docker Desktop, then in an **administrator** PowerShell:
+
+```powershell
+wsl --shutdown
+Optimize-VHD -Path "<Docker disk folder>\docker_data.vhdx" -Mode Full
+```
+
+(The disk folder is shown in Docker Desktop → Settings → Resources → Advanced.
+Without Hyper-V's `Optimize-VHD`, use `diskpart`: `select vdisk file="…"`,
+`attach vdisk readonly`, `compact vdisk`, `detach vdisk`.)
+
 ### Install on a phone over Wi-Fi
 
 Phone: Developer options → Wireless debugging → *Pair device with pairing code*.
 
 ```bash
-docker compose up -d adb
+docker compose up -d adb            # builds the small devtools image the first time
 docker compose exec adb adb pair <phone-ip>:<pairing-port> <code>
 docker compose exec adb adb connect <phone-ip>:<debug-port>
 docker compose exec adb adb install -r /app/dist/MobileLLM-Alpha-release.apk
