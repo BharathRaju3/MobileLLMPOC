@@ -8,11 +8,11 @@
  * Left out: API keys, model files, and settings that belong to one phone.
  */
 import type { Db } from './db';
-import { PREF_APP_LOCK, PREF_CONTEXT, PREF_HIDE_IN_RECENTS } from './repo';
+import { PREF_APP_LOCK, PREF_CONTEXT, PREF_HIDE_IN_RECENTS, PREF_SERVER_KEY } from './repo';
 import { migrate, SCHEMA_VERSION } from './schema';
 
 const PICTURES = 'backup_pictures';
-const PHONE_PREFS = [PREF_APP_LOCK, PREF_HIDE_IN_RECENTS, PREF_CONTEXT].map((k) => `'${k}'`).join(', ');
+const PHONE_PREFS = [PREF_APP_LOCK, PREF_HIDE_IN_RECENTS, PREF_CONTEXT, PREF_SERVER_KEY].map((k) => `'${k}'`).join(', ');
 
 /** The file can't be restored; `message` is for the user. */
 export class BackupError extends Error {}

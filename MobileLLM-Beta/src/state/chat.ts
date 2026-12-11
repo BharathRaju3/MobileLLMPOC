@@ -37,6 +37,14 @@ interface ChatState {
   notice: string | null;
   /** An action failed before generation started. */
   error: string | null;
+  /** The turn the next message replies to. */
+  replyTo: string | null;
+  /** A turn to scroll to and point out. A new object each time, so the same one can be asked for twice. */
+  focus: { turnId: string } | null;
+  /** The turns picked to be deleted; null while not picking. */
+  selected: string[] | null;
+  /** The character or persona whose picture floats over the chat. */
+  pictureOf: string | null;
 
   open: (chatId: string) => Promise<void>;
   close: () => void;
@@ -63,6 +71,13 @@ interface ChatState {
   /** "Not now": ask again after ten more turns. */
   declineSummary: () => void;
   notify: (notice: string | null) => void;
+  setReplyTo: (turnId: string | null) => void;
+  jumpTo: (turnId: string | null) => void;
+  /** Pick or unpick a turn. The first one starts the picking; null ends it. */
+  select: (turnId: string | null) => void;
+  selectAll: () => void;
+  deleteSelected: () => Promise<void>;
+  showPicture: (characterId: string | null) => void;
   showVariant: (turnId: string, step: -1 | 1) => Promise<void>;
   setModel: (modelId: string) => Promise<void>;
   /** Stop the open chat's reply, whatever stage it is at. */
@@ -84,7 +99,7 @@ interface Run {
 
 const ASK_AGAIN_AFTER_TURNS = 10;
 const IDLE = { busy: false, streaming: null, summarising: false } as const;
-const NOTHING_OPEN = { ...IDLE, chat: null, turns: [], forgotten: 0, memory: null, offerSummary: false, notice: null, error: null };
+const NOTHING_OPEN = { ...IDLE, chat: null, turns: [], forgotten: 0, memory: null, offerSummary: false, notice: null, error: null, replyTo: null, focus: null, selected: null, pictureOf: null };
 
 export const useChat = create<ChatState>((set, get) => {
   const runs = new Map<string, Run>();
@@ -124,7 +139,9 @@ export const useChat = create<ChatState>((set, get) => {
     const db = await getDb();
     const [chat, turns] = await Promise.all([repo.getChat(db, chatId), repo.loadTurns(db, chatId)]);
     if (!isOpen(chatId)) return;
-    set({ chat, turns });
+    const exists = (id: string | null) => turns.some((t) => t.id === id);
+    const { replyTo, selected } = get();
+    set({ chat, turns, replyTo: exists(replyTo) ? replyTo : null, selected: selected?.filter(exists) ?? null });
     if (!runs.has(chatId)) await measure(chatId);
   }
 
@@ -134,7 +151,7 @@ export const useChat = create<ChatState>((set, get) => {
     if (!chat || runs.has(chat.id)) return;
     const status = engine.getState();
     if (status.generating && !status.stopping) {
-      set({ error: 'Another chat is still generating. Wait for it to finish or stop it.' });
+      set({ error: 'The model is still busy with another chat or app. Wait for it to finish, or stop it.' });
       return;
     }
     const chatId = chat.id;
@@ -146,7 +163,7 @@ export const useChat = create<ChatState>((set, get) => {
       if (runs.get(chatId) === current && isOpen(chatId)) set({ streaming: current.streaming });
     };
 
-    set({ busy: true, summarising, error: null, notice: null, offerSummary: false });
+    set({ busy: true, summarising, error: null, notice: null, offerSummary: false, selected: null });
     const releaseScreen = keepScreenOn('generate');
     const releaseApp = keepRunning(summarising ? 'Summarising the chat' : 'Writing a reply');
     let shownNewTurns = false;
@@ -260,7 +277,13 @@ export const useChat = create<ChatState>((set, get) => {
       await useLibrary.getState().refresh();
     },
 
-    send: (text) => run((deps, chat, turns) => gen.respond(deps, chat, turns, text)),
+    send: (text) => {
+      const { replyTo } = get();
+      return run((deps, chat, turns) => {
+        if (isOpen(chat.id)) set({ replyTo: null });
+        return gen.respond(deps, chat, turns, text, replyTo);
+      });
+    },
     answer: () => run((deps, chat, turns) => gen.answer(deps, chat, turns)),
     regenerate: (turnId) => run((deps, chat, turns) => gen.regenerate(deps, chat, turns, turnId)),
     continueReply: (turnId) => run((deps, chat, turns) => gen.continueReply(deps, chat, turns, turnId)),
@@ -277,6 +300,20 @@ export const useChat = create<ChatState>((set, get) => {
       set({ offerSummary: false });
     },
     notify: (notice) => set({ notice }),
+    setReplyTo: (replyTo) => set({ replyTo }),
+    jumpTo: (turnId) => set({ focus: turnId ? { turnId } : null }),
+    select: (turnId) => {
+      const selected = get().selected ?? [];
+      if (!turnId) set({ selected: null });
+      else if (!get().busy) set({ selected: selected.includes(turnId) ? selected.filter((id) => id !== turnId) : [...selected, turnId] });
+    },
+    selectAll: () => set({ selected: get().turns.map((t) => t.id) }),
+    deleteSelected: async () => {
+      const ids = get().selected ?? [];
+      await change((db) => repo.deleteTurns(db, ids));
+      set({ selected: null });
+    },
+    showPicture: (pictureOf) => set({ pictureOf }),
 
     showVariant: async (turnId, step) => {
       const { chat, turns, busy } = get();

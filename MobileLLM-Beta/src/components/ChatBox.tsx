@@ -30,6 +30,8 @@ interface Props {
   accessory?: React.ReactNode;
   /** Add the bottom safe-area inset (when the box sits at the bottom of the screen). */
   insetBottom?: boolean;
+  /** The earlier message this one replies to. */
+  replyingTo?: { name: string; text: string; onCancel: () => void } | null;
 }
 
 /** Offer to abort once the model has shown nothing new for this long. */
@@ -78,6 +80,7 @@ export default function ChatBox({
   initialText = '',
   accessory,
   insetBottom = true,
+  replyingTo = null,
 }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -127,6 +130,19 @@ export default function ChatBox({
           </ThemedText>
         )
       )}
+      {replyingTo && (
+        <View style={[styles.reply, { borderColor: theme.accent }]}>
+          <View style={{ flex: 1 }}>
+            <ThemedText type="smallBold" numberOfLines={1} style={{ color: theme.accent }}>
+              Replying to {replyingTo.name}
+            </ThemedText>
+            <ThemedText type="small" numberOfLines={2} style={{ color: theme.textSecondary }}>
+              {replyingTo.text}
+            </ThemedText>
+          </View>
+          <IconButton icon="close" label="Don't reply to this message" onPress={replyingTo.onCancel} />
+        </View>
+      )}
       <View style={[styles.box, !accessory && styles.inline, { backgroundColor: theme.backgroundElement }]}>
         <TextInput
           style={[styles.input, !accessory && styles.inlineInput, { color: theme.text }]}
@@ -175,6 +191,7 @@ const styles = StyleSheet.create({
   wrap: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth },
   status: { marginBottom: Spacing.one, marginLeft: Spacing.one },
   busy: { flexDirection: 'row', alignItems: 'center', minHeight: 32, marginLeft: Spacing.one },
+  reply: { flexDirection: 'row', alignItems: 'center', borderLeftWidth: 3, paddingLeft: Spacing.two, marginBottom: Spacing.two },
   closing: { fontSize: 12, lineHeight: 16 },
   buttons: { flexDirection: 'row' },
   promptButton: { height: 48, justifyContent: 'center' },

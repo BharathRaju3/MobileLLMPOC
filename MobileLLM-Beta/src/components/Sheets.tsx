@@ -3,7 +3,7 @@
  * Render them only while open.
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -160,6 +160,41 @@ export function MenuSheet({
   );
 }
 
+/** The model's idea for a text. Closing the sheet stops it. */
+function useSuggestion(suggest: ((signal: AbortSignal) => Promise<string | null>) | undefined, now: boolean, onText: (text: string) => void) {
+  const [thinking, setThinking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const running = useRef<AbortController | null>(null);
+  const ask = () => {
+    if (!suggest || running.current) return;
+    const abort = (running.current = new AbortController());
+    setThinking(true);
+    setProblem(null);
+    suggest(abort.signal)
+      .then((text) => {
+        if (text && !abort.signal.aborted) onText(text);
+      })
+      .catch((e) => !abort.signal.aborted && setProblem(e instanceof Error ? e.message : String(e)))
+      .finally(() => {
+        if (running.current !== abort) return;
+        running.current = null;
+        setThinking(false);
+      });
+  };
+  const stop = () => {
+    running.current?.abort();
+    running.current = null;
+    setThinking(false);
+  };
+  useEffect(() => {
+    if (now) ask();
+    return () => running.current?.abort();
+    // Once, when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { thinking, problem, ask, stop };
+}
+
 /** Edit a text. The buttons are above it, where the keyboard can't cover them. */
 export function TextSheet({
   title,
@@ -167,6 +202,8 @@ export function TextSheet({
   multiline = false,
   allowEmpty = false,
   maxLength,
+  suggest,
+  suggestNow = false,
   onSave,
   onClose,
 }: {
@@ -175,6 +212,10 @@ export function TextSheet({
   multiline?: boolean;
   allowEmpty?: boolean;
   maxLength?: number;
+  /** Offer the model's idea for this text. Resolves to null when stopped. */
+  suggest?: (signal: AbortSignal) => Promise<string | null>;
+  /** Ask for it right away. */
+  suggestNow?: boolean;
   onSave: (text: string) => void;
   onClose: () => void;
 }) {
@@ -183,6 +224,7 @@ export function TextSheet({
   const { height } = useWindowDimensions();
   const [text, setText] = useState(initial);
   const canSave = allowEmpty || !!text.trim();
+  const { thinking, problem, ask, stop } = useSuggestion(suggest, suggestNow, setText);
   const save = () => {
     const changed = text.trim() !== initial.trim();
     if (changed && !canSave) return Alert.alert("It can't be empty", 'Write something, or tap Cancel to leave it as it was.');
@@ -215,6 +257,15 @@ export function TextSheet({
               multiline && { minHeight: 120, maxHeight: height * 0.32, textAlignVertical: 'top' },
             ]}
           />
+          {suggest && (
+            <Button
+              title={thinking ? 'Thinking… Tap to stop' : 'Suggest a name'}
+              kind="secondary"
+              icon={thinking ? 'stop' : 'sparkles-outline'}
+              onPress={thinking ? stop : ask}
+            />
+          )}
+          {problem && <Hint text={problem} color="danger" />}
         </View>
       </View>
     </Modal>

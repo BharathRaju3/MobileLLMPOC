@@ -147,7 +147,7 @@ it('lorebooks survive a round trip and open from World Info and cards', () => {
     { name: 'Ship', keys: ['heron', 'ship'], content: 'A fact', enabled: true, always: false, extraJson: null },
     { name: '', keys: [], content: 'Always', enabled: false, always: true, extraJson: null },
   ];
-  expect(parseLorebook(lorebookJson('World', entries), 'f.json')).toEqual({ name: 'World', entries });
+  expect(parseLorebook(lorebookJson({ name: 'World', entries }), 'f.json')).toEqual({ name: 'World', author: '', info: '', entries });
   expect(parseLorebook('{"entries":{"0":{"key":"a, b","content":"c"}}}', 'My lore.json')).toMatchObject({
     name: 'My lore',
     entries: [{ keys: ['a', 'b'], enabled: true }],
@@ -178,7 +178,7 @@ it('keeps the lorebook fields it does not use for the export', () => {
   const book = parseLorebook(JSON.stringify({ name: 'W', entries: { 0: { uid: 7, ...world } } }), 'w.json');
   book.entries[0] = { ...book.entries[0], name: 'New name', keys: ['queen'] };
   const { group: _, ...kept } = world;
-  expect(JSON.parse(lorebookJson('W', book.entries)).entries[0]).toEqual({ ...kept, uid: 0, key: ['queen'], comment: 'New name', constant: false, order: 0, disable: false });
+  expect(JSON.parse(lorebookJson({ name: 'W', entries: book.entries })).entries[0]).toEqual({ ...kept, uid: 0, key: ['queen'], comment: 'New name', constant: false, order: 0, disable: false });
   // A card has other fields: only the secondary keywords carry over.
   const inCard = (entries: typeof book.entries) => JSON.parse(buildCardJson({ name: 'A', cardJson: null } as Character, '', { name: 'W', entries })).data.character_book.entries[0];
   expect(inCard(book.entries)).toMatchObject({ keys: ['queen'], secondary_keys: ['castle'], selective: true, extensions: {} });
@@ -187,7 +187,7 @@ it('keeps the lorebook fields it does not use for the export', () => {
   const card = { keys: ['k'], secondary_keys: ['s'], selective: true, content: 'c', position: 'before_char', extensions: { depth: 3 } };
   const fromCard = parseLorebook(JSON.stringify({ data: { name: 'A', character_book: { entries: [card] } } }), 'x').entries;
   expect(inCard(fromCard)).toMatchObject(card);
-  expect(JSON.parse(lorebookJson('W', fromCard)).entries[0]).toMatchObject({ keysecondary: ['s'], selective: true, position: 0 });
+  expect(JSON.parse(lorebookJson({ name: 'W', entries: fromCard })).entries[0]).toMatchObject({ keysecondary: ['s'], selective: true, position: 0 });
   // Nothing extra: nothing stored.
-  expect(parseLorebook(lorebookJson('W', [{ name: '', keys: ['a'], content: 'c', enabled: true, always: false }]), 'x').entries[0].extraJson).toBeNull();
+  expect(parseLorebook(lorebookJson({ name: 'W', entries: [{ name: '', keys: ['a'], content: 'c', enabled: true, always: false }] }), 'x').entries[0].extraJson).toBeNull();
 });

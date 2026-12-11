@@ -25,9 +25,18 @@ export const modelDetails = (m: InstalledModel): string =>
     ? `${isLocalApi(m.api) ? 'Your network' : 'Cloud'} · ${apiHost(m.api)}`
     : `${formatBytes(m.sizeBytes)} · ${m.source === 'imported' ? 'Imported' : 'Downloaded'}`;
 
-export default function ModelPicker({ selectedId, onSelect }: { selectedId: string | null; onSelect: (id: string) => void }) {
+export default function ModelPicker({
+  selectedId,
+  onSelect,
+  onPhoneOnly = false,
+}: {
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onPhoneOnly?: boolean;
+}) {
   const theme = useTheme();
-  const models = useLibrary((s) => s.models);
+  const all = useLibrary((s) => s.models);
+  const models = onPhoneOnly ? all.filter((m) => !m.api) : all;
   const selected = models.find((m) => m.id === selectedId);
 
   if (models.length === 0) {

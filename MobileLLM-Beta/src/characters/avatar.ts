@@ -1,6 +1,6 @@
 /**
  * Character and persona pictures: picked from the gallery, cropped square by
- * the system editor, shrunk to 256 px and kept in app storage
+ * the system editor, shrunk to 640 px and kept in app storage
  * (documentDirectory/avatars/), so they survive the gallery photo being deleted.
  */
 import { copyAsync, deleteAsync, documentDirectory, EncodingType, makeDirectoryAsync, readAsStringAsync, writeAsStringAsync } from 'expo-file-system/legacy';
@@ -8,7 +8,8 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { uuidv7 } from 'uuidv7';
 
-const AVATAR_SIZE = 256;
+/** Enough to look at in a chat, where it can be opened. */
+const AVATAR_SIZE = 640;
 const AVATAR_DIR = `${documentDirectory}avatars/`;
 
 /** Let the user pick and crop a picture. Resolves to its file:// URI in app storage, or null if cancelled. */
@@ -31,7 +32,11 @@ export async function avatarFromCard(uri: string): Promise<string> {
   const crop = { originX: Math.floor((width - side) / 2), originY: 0, width: side, height: side };
   const square = await ImageManipulator.manipulate(uri).crop(crop).renderAsync();
   const saved = await square.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
-  return saveAvatar(saved.uri);
+  try {
+    return await saveAvatar(saved.uri);
+  } finally {
+    await deleteAsync(saved.uri, { idempotent: true });
+  }
 }
 
 /** A picture as a PNG, in base64, to put a character card into. */
@@ -44,9 +49,10 @@ export async function pictureAsPng(uri: string): Promise<string> {
 }
 
 async function saveAvatar(square: string): Promise<string> {
-  const image = await ImageManipulator.manipulate(square)
-    .resize({ width: AVATAR_SIZE, height: AVATAR_SIZE })
-    .renderAsync();
+  // Never bigger than it was: that only takes space.
+  const { width } = await ImageManipulator.manipulate(square).renderAsync();
+  const size = Math.min(width, AVATAR_SIZE);
+  const image = await ImageManipulator.manipulate(square).resize({ width: size, height: size }).renderAsync();
   const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
 
   await makeDirectoryAsync(AVATAR_DIR, { intermediates: true });

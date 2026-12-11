@@ -23,6 +23,7 @@ import { deleteModel, deviceSummary, downloadModel, freeDiskBytes, importModel, 
 import { connectionNote, currentConnection } from '@/models/network';
 import { engine, useEngine } from '@/state/engine';
 import { useLibrary } from '@/state/library';
+import { useServer } from '@/state/server';
 import type { InstalledModel } from '@/types/ChatTypes';
 
 const RATING: Record<Rating, { label: string; color: ThemeColor }> = {
@@ -198,6 +199,7 @@ export default function ModelsScreen() {
   const models = useLibrary((s) => s.models);
   const defaultModelId = useLibrary((s) => s.defaultModelId);
   const [importing, setImporting] = useState(false);
+  const serving = useServer((s) => s.status === 'on');
   const device = deviceSummary();
   const available = CATALOG.filter((c) => !models.some((m) => m.catalogId === c.id));
 
@@ -269,6 +271,16 @@ export default function ModelsScreen() {
             icon="cloud-outline"
             onPress={() => router.push({ pathname: '/api-model/[id]', params: { id: 'new' } })}
           />
+        </View>
+
+        <ThemedText type="smallBold" style={[styles.section, { color: theme.textSecondary }]}>
+          For your other apps
+        </ThemedText>
+        <ThemedText type="small" style={[styles.device, { color: serving ? theme.success : theme.textSecondary }]}>
+          {serving ? 'On: other apps with the key can use your model.' : 'Let other apps use a model on this phone, through an API like OpenAI\'s.'}
+        </ThemedText>
+        <View style={styles.importRow}>
+          <Button title="Share a model" kind="secondary" icon="share-social-outline" onPress={() => router.push('/server')} />
         </View>
       </ScrollView>
     </View>

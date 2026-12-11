@@ -18,6 +18,9 @@ type Json = Record<string, unknown>;
 export type LoreDraft = Omit<LoreEntry, 'id'>;
 export interface LorebookDraft {
   name: string;
+  /** Who made it, and what they say about it. */
+  author?: string;
+  info?: string;
   entries: LoreDraft[];
 }
 
@@ -148,7 +151,9 @@ function lorebookFrom(raw: unknown, fallbackName: string): LorebookDraft | null 
     .filter((e) => e !== null)
     .sort((a, b) => a.order - b.order)
     .map((e) => e.entry);
-  return { name: text(book.name) || fallbackName, entries };
+  // No format has a field for a lorebook's author; `extensions` is where apps may add their own.
+  const author = text(isObject(book.extensions) ? book.extensions.author : undefined) || text(book.author) || text(book.creator);
+  return { name: text(book.name) || fallbackName, author, info: text(book.description), entries };
 }
 
 export function parseLorebook(source: string, fileName: string): LorebookDraft {
@@ -161,9 +166,14 @@ export function parseLorebook(source: string, fileName: string): LorebookDraft {
   return book;
 }
 
+const credits = (book: LorebookDraft) => ({
+  description: book.info ?? '',
+  extensions: book.author ? { author: book.author } : {},
+});
+
 /** World Info JSON: the lorebook format most roleplay apps open. */
-export function lorebookJson(name: string, entries: LoreDraft[]): string {
-  const numbered = entries.map((e, i) => [
+export function lorebookJson(book: LorebookDraft): string {
+  const numbered = book.entries.map((e, i) => [
     i,
     {
       keysecondary: [],
@@ -179,12 +189,12 @@ export function lorebookJson(name: string, entries: LoreDraft[]): string {
       disable: !e.enabled,
     },
   ]);
-  return JSON.stringify({ name, entries: Object.fromEntries(numbered) }, null, 2);
+  return JSON.stringify({ name: book.name, ...credits(book), entries: Object.fromEntries(numbered) }, null, 2);
 }
 
 const characterBook = (book: LorebookDraft) => ({
   name: book.name,
-  extensions: {},
+  ...credits(book),
   entries: book.entries.map((e, i) => ({
     extensions: {},
     ...extraFor('card', e),
@@ -200,12 +210,16 @@ const characterBook = (book: LorebookDraft) => ({
 
 // ----------------------------------------------------------- characters -----
 
+/** V1 cards from SillyTavern have the notes under another name. */
+const notesIn = (data: Json) => text(data.creator_notes) || text(data.creatorcomment);
+
 function cardFrom(source: string): CharacterCard {
   const json = parseJson(source);
   const data = isObject(json.data) ? json.data : json;
   const name = text(data.name) || text(data.char_name);
   if (!name) throw new FormatError("This file isn't a character card: it has no character name.");
   const personality = text(data.personality);
+  const book = lorebookFrom(data.character_book, `${name}'s lorebook`);
   return {
     name,
     definition: [text(data.description) || text(data.char_persona), personality && `Personality: ${personality}`]
@@ -215,9 +229,19 @@ function cardFrom(source: string): CharacterCard {
     scenario: text(data.scenario) || text(data.world_scenario),
     examples: text(data.mes_example) || text(data.example_dialogue),
     systemPrompt: text(data.system_prompt),
-    lorebook: lorebookFrom(data.character_book, `${name}'s lorebook`),
+    lorebook: book && { ...book, author: book.author || text(data.creator) }, // it came with the card, from the same hand
     cardJson: JSON.stringify(data),
   };
+}
+
+/** Whether this is a lorebook by itself, not a character: both have a name and a description. */
+export function isLorebook(source: string): boolean {
+  try {
+    const json = parseJson(source);
+    return typeof json.entries === 'object' && json.entries !== null && !isObject(json.data);
+  } catch {
+    return false;
+  }
 }
 
 /** Read a card from the bytes of a .json or .png file. */
@@ -246,11 +270,29 @@ export function withReminder(cardJson: string | null, reminder: string): string 
   return JSON.stringify({ ...stored(cardJson), post_history_instructions: reminder.trim() });
 }
 
+/** Who made the character, and what they say about it. For people: the model never reads it. */
+export function creatorOf(cardJson: string | null): { author: string; info: string } {
+  const card = stored(cardJson);
+  return { author: text(card.creator), info: notesIn(card) };
+}
+
+/** The card with another author and information; null if there is nothing to keep. */
+export function withCreator(cardJson: string | null, author: string, info: string): string | null {
+  const now = creatorOf(cardJson);
+  if (author.trim() === now.author && info.trim() === now.info) return cardJson;
+  const { creatorcomment: _, ...card } = stored(cardJson);
+  return JSON.stringify({ ...card, creator: author.trim(), creator_notes: info.trim() });
+}
+
+export const tagsOf = (cardJson: string | null): string[] => {
+  const { tags } = stored(cardJson);
+  return Array.isArray(tags) ? [...new Set(strings(tags))] : [];
+};
+
 /** A V2 card: the version every roleplay app reads. Fields this app doesn't edit stay as imported. */
 export function buildCardJson(c: Character, systemPrompt: string, book: LorebookDraft | null): string {
-  const { character_book: _, ...kept } = stored(c.cardJson);
+  const { character_book: _, creatorcomment: __, ...kept } = stored(c.cardJson);
   const data = {
-    creator_notes: '',
     post_history_instructions: '',
     alternate_greetings: [],
     tags: [],
@@ -258,6 +300,7 @@ export function buildCardJson(c: Character, systemPrompt: string, book: Lorebook
     character_version: '',
     extensions: {},
     ...kept,
+    creator_notes: creatorOf(c.cardJson).info,
     name: c.name,
     description: c.definition,
     personality: '', // already part of the description

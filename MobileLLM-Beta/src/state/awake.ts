@@ -17,7 +17,8 @@ const background = requireOptionalNativeModule<BackgroundWork>('BackgroundWork')
 const warn = (what: string) => (e: unknown) => console.warn(`[awake] ${what}`, e instanceof Error ? e.message : e);
 
 let holds = 0;
-let running = 0;
+/** What the app is kept running for, oldest first. The notification shows the latest. */
+let running: { title: string }[] = [];
 
 /** Keep the screen on until the returned function is called. */
 export function keepScreenOn(tag: string): () => void {
@@ -33,8 +34,10 @@ export function keepScreenOn(tag: string): () => void {
 
 /** Keep the app running with the screen off or another app in front, until the returned function is called. */
 export function keepRunning(title: string): () => void {
+  const work = { title };
+  running.push(work);
   try {
-    if (running++ === 0) background?.start(title);
+    background?.start(title);
   } catch (e) {
     warn('background')(e);
   }
@@ -42,8 +45,11 @@ export function keepRunning(title: string): () => void {
   return () => {
     if (released) return;
     released = true;
+    running = running.filter((w) => w !== work);
     try {
-      if (--running === 0) background?.stop();
+      const left = running.at(-1);
+      if (left) background?.start(left.title);
+      else background?.stop();
     } catch (e) {
       warn('background')(e);
     }

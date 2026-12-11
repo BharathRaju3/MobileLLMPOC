@@ -4,9 +4,10 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
-import { exportLorebook } from '@/characters/transfer';
+import { exportLorebooks } from '@/characters/transfer';
 import { explain } from '@/components/ChatMenu';
 import KeyboardAvoider from '@/components/KeyboardAvoider';
+import MadeBy from '@/components/MadeBy';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Field, Hint, Toggle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -123,6 +124,7 @@ export default function LorebookScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const isNew = id === 'new';
   const [name, setName] = useState('');
+  const [made, setMade] = useState({ author: '', info: '' });
   const [entries, setEntries] = useState<Entry[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>(isNew ? 'ready' : 'loading');
@@ -137,6 +139,7 @@ export default function LorebookScreen() {
       const book = await rp.getLorebook(await getDb(), id);
       if (!book) return setState('missing');
       setName(book.name);
+      setMade({ author: book.author ?? '', info: book.info ?? '' });
       setEntries(book.entries.map(toEntry));
       setState('ready');
     })().catch(explain("Couldn't open the lorebook"));
@@ -159,7 +162,7 @@ export default function LorebookScreen() {
     try {
       // An entry nobody wrote anything in is not worth keeping.
       const written = entries.filter((e) => e.name.trim() || e.keys.trim() || e.content.trim());
-      await useLibrary.getState().saveLorebook(isNew ? null : id, { name, entries: written.map(toDraft) });
+      await useLibrary.getState().saveLorebook(isNew ? null : id, { name, ...made, entries: written.map(toDraft) });
       leaving();
       router.back();
     } catch (e) {
@@ -177,7 +180,7 @@ export default function LorebookScreen() {
         onPress: () => {
           leaving();
           router.back();
-          void useLibrary.getState().deleteLorebook(id).catch(explain("Couldn't delete it"));
+          void useLibrary.getState().deleteLorebooks([id]).catch(explain("Couldn't delete it"));
         },
       },
     ]);
@@ -225,22 +228,31 @@ export default function LorebookScreen() {
           />
         )}
         ListFooterComponent={
-          isNew ? null : (
-            <View style={styles.header}>
-              <Button
-                title="Export"
-                kind="secondary"
-                icon="share-outline"
-                disabled={changed}
-                onPress={() =>
-                  void exportLorebook(id)
-                    .then((done) => done && Alert.alert('Lorebook exported'))
-                    .catch(explain("Couldn't export the lorebook"))
-                }
-              />
-              <Button title="Delete" kind="danger" icon="trash-outline" onPress={confirmDelete} />
-            </View>
-          )
+          <View style={styles.header}>
+            <MadeBy
+              {...made}
+              onChange={(patch) => {
+                setMade((m) => ({ ...m, ...patch }));
+                setChanged(true);
+              }}
+            />
+            {!isNew && (
+              <>
+                <Button
+                  title="Export"
+                  kind="secondary"
+                  icon="share-outline"
+                  disabled={changed}
+                  onPress={() =>
+                    void exportLorebooks([{ id, name }])
+                      .then((done) => done && Alert.alert('Lorebook exported'))
+                      .catch(explain("Couldn't export the lorebook"))
+                  }
+                />
+                <Button title="Delete" kind="danger" icon="trash-outline" onPress={confirmDelete} />
+              </>
+            )}
+          </View>
         }
       />
     </KeyboardAvoider>

@@ -11,7 +11,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Finishes the AI reply the user just asked for, computed on the device, when the screen turns off or another app is opened." />
+                android:value="Finishes the AI reply the user just asked for, computed on the device, when the screen turns off or another app is opened. Also answers the user's other apps while the user has switched on sharing the on-device AI model with them." />
         </service>
     </application>
 </manifest>

@@ -100,6 +100,7 @@ export default function RootLayout() {
           <Stack.Screen name="lorebooks" options={{ title: 'Lorebooks' }} />
           <Stack.Screen name="lorebook/[id]" options={{ title: '' }} />
           <Stack.Screen name="api-model/[id]" options={{ title: '' }} />
+          <Stack.Screen name="server" options={{ title: 'Share a model' }} />
           <Stack.Screen name="backup" options={{ title: 'Backup and restore' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
         </Stack>

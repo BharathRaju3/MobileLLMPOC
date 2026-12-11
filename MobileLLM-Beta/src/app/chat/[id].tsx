@@ -6,22 +6,28 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import Avatar from '@/components/Avatar';
 import ChatArea from '@/components/ChatArea';
 import ChatBox from '@/components/ChatBox';
+import ChatSearch from '@/components/ChatSearch';
+import FloatingPicture from '@/components/FloatingPicture';
 import KeyboardAvoider from '@/components/KeyboardAvoider';
+import { confirmDeleteMany, SelectionBar } from '@/components/Lists';
 import ModelPicker, { modelIcon } from '@/components/ModelPicker';
 import { ThemedText } from '@/components/themed-text';
 import { Banner, IconButton } from '@/components/ui';
+import { excerpt } from '@/chat/generate';
 import { NEARLY_FULL } from '@/chat/memory';
 import { Spacing } from '@/constants/theme';
+import { useBack } from '@/hooks/use-back';
 import { ChatAccent, useTheme } from '@/hooks/use-theme';
 import { engine, useEngine } from '@/state/engine';
 import { useChat } from '@/state/chat';
 import { received } from '@/state/handoff';
 import { characterOf, useLibrary } from '@/state/library';
+import { activeMessage, type Character, type Chat } from '@/types/ChatTypes';
 
 /** The chat's own accent colours everything inside it (B30). */
 export default function ChatPage() {
@@ -80,6 +86,83 @@ function MemoryWarning() {
   );
 }
 
+const DOUBLE_TAP_MS = 300;
+/** The back arrow, the model, and the two buttons beside the title. */
+const HEADER_REST_PX = 250;
+
+/** Who the chat is with, and its name. A double tap (or a long press) opens the character's page. */
+function ChatTitle({ chat, partner }: { chat: Chat | null; partner: Character | undefined }) {
+  const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const [lastTap, setLastTap] = useState(0);
+  const open = () => partner && router.push({ pathname: '/character/[id]', params: { id: partner.id } });
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${partner?.name ?? 'Chat'}: ${chat?.title ?? ''}`}
+      accessibilityHint="Opens the character's page"
+      // A screen reader has its own double tap, which arrives as one.
+      accessibilityActions={[{ name: 'activate' }]}
+      onAccessibilityAction={open}
+      onPress={(e) => {
+        const now = e.nativeEvent.timestamp;
+        const second = now - lastTap < DOUBLE_TAP_MS;
+        setLastTap(second ? 0 : now);
+        if (second) open();
+      }}
+      onLongPress={open}
+      style={[styles.headerTitle, { maxWidth: Math.max(110, width - HEADER_REST_PX) }]}>
+      {partner && <Avatar name={partner.name} uri={partner.avatarUri} size={32} />}
+      <View style={{ flexShrink: 1 }}>
+        <ThemedText type="smallBold" numberOfLines={1}>
+          {partner?.name ?? ''}
+        </ThemedText>
+        <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 16 }}>
+          {chat?.title ?? ''}
+        </ThemedText>
+      </View>
+    </Pressable>
+  );
+}
+
+const stopSelecting = () => useChat.getState().select(null);
+
+/** While messages are being picked to delete. */
+function MessageSelection() {
+  const selected = useChat((s) => s.selected);
+  useBack(selected !== null, stopSelecting);
+  if (!selected) return null;
+  const { selectAll, deleteSelected } = useChat.getState();
+  return (
+    <SelectionBar
+      selection={{ ids: selected, all: selectAll, clear: stopSelecting }}
+      onDelete={() =>
+        confirmDeleteMany(selected.length, 'message', 'messages', 'Every version of them goes, and the model will no longer see them either.', deleteSelected)
+      }
+    />
+  );
+}
+
+/** The message box, with the message it replies to. */
+function Composer({ draft, disabledReason }: { draft: string; disabledReason: string | null }) {
+  const busy = useChat((s) => s.busy);
+  const quoted = useChat((s) => s.turns.find((t) => t.id === s.replyTo));
+  const author = useLibrary((s) => quoted && characterOf(s.characters, quoted.characterId, quoted.role === 'user' ? 'user' : 'assistant'));
+  const { send, stop, setReplyTo } = useChat.getState();
+  return (
+    <ChatBox
+      initialText={draft}
+      onSend={(t) => void send(t)}
+      onStop={stop}
+      generating={busy}
+      disabledReason={busy ? null : disabledReason}
+      replyingTo={
+        quoted ? { name: author?.name ?? 'a message', text: excerpt(activeMessage(quoted)?.content ?? '', 160), onCancel: () => setReplyTo(null) } : null
+      }
+    />
+  );
+}
+
 function ChatScreen() {
   const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
   const [draft] = useState(() => received(from)[0]);
@@ -88,7 +171,9 @@ function ChatScreen() {
   const chat = useChat((s) => s.chat);
   const busy = useChat((s) => s.busy);
   const error = useChat((s) => s.error);
-  const { send, stop, setModel } = useChat.getState();
+  const { setModel } = useChat.getState();
+  const [searching, setSearching] = useState(false);
+  const closeSearch = useCallback(() => setSearching(false), []);
   const models = useLibrary((s) => s.models);
   const partner = useLibrary((s) =>
     characterOf(s.characters, s.chats.find((c) => c.id === chat?.id)?.partnerId ?? null, 'assistant'),
@@ -117,28 +202,14 @@ function ChatScreen() {
   else if (!model) disabledReason = 'Choose a model for this chat to continue.';
   else if (loading) disabledReason = `Loading ${model.name}… the first load takes a few seconds.`;
   else if (!ready) disabledReason = `${model.name} isn't loaded.`;
-  else if (generating && !stopping && !busy) disabledReason = 'Another chat is still writing a reply.';
+  else if (generating && !stopping && !busy) disabledReason = 'The model is busy with another chat or app.';
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <Stack.Screen
         options={{
           title: chat?.title ?? '',
-          headerTitle: () => (
-            <View style={styles.headerTitle}>
-              {partner && <Avatar name={partner.name} uri={partner.avatarUri} size={32} />}
-              <View style={{ flexShrink: 1 }}>
-                <ThemedText type="smallBold" numberOfLines={1}>
-                  {chat?.title ?? ''}
-                </ThemedText>
-                {partner && (
-                  <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 12 }}>
-                    with {partner.name}
-                  </ThemedText>
-                )}
-              </View>
-            </View>
-          ),
+          headerTitle: () => <ChatTitle chat={chat} partner={partner} />,
           headerRight: () => (
             <View style={styles.headerRight}>
               {model ? (
@@ -150,11 +221,12 @@ function ChatScreen() {
                 )}
                 {/* So it is always clear when a chat leaves the phone. */}
                 {model.api && <Ionicons name={modelIcon(model)} size={14} color={theme.textSecondary} />}
-                <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, maxWidth: 96 }}>
+                <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, maxWidth: 72 }}>
                   {model.name}
                 </ThemedText>
               </View>
               ) : null}
+              <IconButton icon="search" label="Search in this chat" size={22} onPress={() => setSearching((s) => !s)} />
               <IconButton
                 icon="options-outline"
                 label="Chat settings"
@@ -166,6 +238,8 @@ function ChatScreen() {
         }}
       />
       <KeyboardAvoider>
+        <MessageSelection />
+        {searching && <ChatSearch onClose={closeSearch} />}
         {chat && !model && (
           <View style={styles.pickRow}>
             <Banner color="warning" text="The model this chat used was removed. Pick another to keep chatting." />
@@ -187,22 +261,20 @@ function ChatScreen() {
         {error && <Banner color="danger" text={error} />}
 
         <MemoryWarning />
-        <ChatArea />
+        <View style={styles.area}>
+          <ChatArea />
+          <FloatingPicture />
+        </View>
         <ChatNotices />
-        <ChatBox
-          initialText={draft}
-          onSend={(t) => void send(t)}
-          onStop={stop}
-          generating={busy}
-          disabledReason={busy ? null : disabledReason}
-        />
+        <Composer draft={draft} disabledReason={disabledReason} />
       </KeyboardAvoider>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  headerTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, maxWidth: 180 },
+  area: { flex: 1 },
+  headerTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, minHeight: 48 },
   headerRight: { flexDirection: 'row', alignItems: 'center' },
   screen: { flex: 1 },
   headerModel: { flexDirection: 'row', alignItems: 'center', gap: 6 },

@@ -16,8 +16,17 @@ interface TextRow {
   name: string;
   content: string;
   builtin: number;
+  created_at: number;
+  updated_at: number;
 }
-const toText = (r: TextRow): TextItem => ({ id: r.id, name: r.name, content: r.content, builtin: r.builtin === 1 });
+const toText = (r: TextRow): TextItem => ({
+  id: r.id,
+  name: r.name,
+  content: r.content,
+  builtin: r.builtin === 1,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
 
 /** The three tables have the same columns. `kind` is never user input, so it is safe in the SQL. */
 export async function listTexts(db: Db, kind: TextKind): Promise<TextItem[]> {
@@ -84,17 +93,18 @@ const toEntry = (r: EntryRow): LoreEntry => ({
 
 export async function listLorebooks(db: Db): Promise<Lorebook[]> {
   return db.getAllAsync<Lorebook>(
-    `SELECT b.id, b.name, (SELECT count(*) FROM lore_entries e WHERE e.lorebook_id = b.id) AS entryCount
+    `SELECT b.id, b.name, b.author, b.info, b.created_at AS createdAt, b.updated_at AS updatedAt,
+       (SELECT count(*) FROM lore_entries e WHERE e.lorebook_id = b.id) AS entryCount
      FROM lorebooks b ORDER BY b.name COLLATE NOCASE, b.id`,
     [],
   );
 }
 
-export async function getLorebook(db: Db, id: string): Promise<{ name: string; entries: LoreEntry[] } | null> {
-  const book = await db.getFirstAsync<{ name: string }>('SELECT name FROM lorebooks WHERE id = ?', [id]);
+export async function getLorebook(db: Db, id: string): Promise<(LorebookDraft & { entries: LoreEntry[] }) | null> {
+  const book = await db.getFirstAsync<{ name: string; author: string; info: string }>('SELECT name, author, info FROM lorebooks WHERE id = ?', [id]);
   if (!book) return null;
   const rows = await db.getAllAsync<EntryRow>('SELECT * FROM lore_entries WHERE lorebook_id = ? ORDER BY position, id', [id]);
-  return { name: book.name, entries: rows.map(toEntry) };
+  return { name: book.name, author: book.author, info: book.info, entries: rows.map(toEntry) };
 }
 
 /** Create (id null) or replace a lorebook and all its entries. Resolves to its id. */
@@ -103,9 +113,9 @@ export async function saveLorebook(db: Db, id: string | null, book: LorebookDraf
   const bookId = id ?? uuidv7();
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO lorebooks (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
-      [bookId, book.name.trim(), t, t],
+      `INSERT INTO lorebooks (id, name, author, info, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, author = excluded.author, info = excluded.info, updated_at = excluded.updated_at`,
+      [bookId, book.name.trim(), (book.author ?? '').trim(), (book.info ?? '').trim(), t, t],
     );
     await db.runAsync('DELETE FROM lore_entries WHERE lorebook_id = ?', [bookId]);
     for (const [i, e] of book.entries.entries()) await insertEntry(db, bookId, e, i);

@@ -8,15 +8,18 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { memo, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import Avatar from '@/components/Avatar';
 import { explain } from '@/components/ChatMenu';
-import FormattedText from '@/components/FormattedText';
+import { Tick } from '@/components/Lists';
+import MessageBody from '@/components/MessageBody';
 import { MenuSheet, TextSheet } from '@/components/Sheets';
+import SwipeToReply from '@/components/SwipeToReply';
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
-import { CUT_NOTE } from '@/chat/generate';
+import { CUT_NOTE, excerpt } from '@/chat/generate';
+import { BUILTIN_USER_NAME } from '@/chat/persona';
 import { Spacing } from '@/constants/theme';
 import { getDb } from '@/db';
 import * as repo from '@/db/repo';
@@ -24,7 +27,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useChat } from '@/state/chat';
 import { handOver } from '@/state/handoff';
 import { characterOf, useLibrary } from '@/state/library';
-import { activeMessage, type Message, type Turn } from '@/types/ChatTypes';
+import { activeMessage, type Character, type Message, type Turn } from '@/types/ChatTypes';
 
 interface Props {
   turn: Turn;
@@ -33,6 +36,11 @@ interface Props {
   /** The turn before it is the user's. A greeting answers nothing, so it can't be regenerated. */
   answersUser: boolean;
 }
+
+/** The most of the screen's width a bubble takes. */
+const BUBBLE_SHARE = 0.88;
+const BUBBLE_PADDING = 12;
+const BUBBLE_BORDER = 2;
 
 /** How fast the reply was written. */
 function statsLine(m: Message): string | null {
@@ -43,7 +51,7 @@ function statsLine(m: Message): string | null {
 
 /** Everything else that can be done with a message. */
 function MoreMenu({ turn, message, onEdit, onClose }: { turn: Turn; message: Message; onEdit: () => void; onClose: () => void }) {
-  const { pin, discard } = useChat.getState();
+  const { pin, discard, select, setReplyTo } = useChat.getState();
   const versions = turn.messages.length;
 
   // To the prompt editor, to give it a name and trim it first.
@@ -75,6 +83,7 @@ function MoreMenu({ turn, message, onEdit, onClose }: { turn: Turn; message: Mes
       note={statsLine(message)}
       onClose={onClose}
       items={[
+        { icon: 'return-down-back-outline', title: 'Reply', onPress: () => setReplyTo(turn.id) },
         { icon: 'create-outline', title: 'Edit', onPress: onEdit },
         {
           icon: message.pinned ? 'pin' : 'pin-outline',
@@ -83,6 +92,7 @@ function MoreMenu({ turn, message, onEdit, onClose }: { turn: Turn; message: Mes
         },
         { icon: 'bookmark-outline', title: 'Save as prompt', onPress: savePrompt },
         { icon: 'git-branch-outline', title: 'New chat from here', onPress: () => void branch().catch(explain("Couldn't copy the chat")) },
+        { icon: 'checkmark-circle-outline', title: 'Select messages', onPress: () => select(turn.id) },
         { icon: 'trash-outline', title: versions > 1 ? 'Delete this version' : 'Delete', danger: true, onPress: confirmDelete },
       ]}
     />
@@ -104,6 +114,7 @@ function MessageText({
   generating: boolean;
 }) {
   const theme = useTheme();
+  const window = useWindowDimensions();
   const streamed = useChat((s) => (s.streaming?.messageId === messageId ? s.streaming.text : null));
   const text = streamed ?? content;
   // Stopped before the first word: no text, and nothing to wait for.
@@ -111,15 +122,59 @@ function MessageText({
   if (!text) return <ActivityIndicator size="small" color={color} style={styles.thinking} />;
   // The secondary colour isn't readable on the user's bubble.
   return (
-    <FormattedText text={text} writing={generating} color={color} actionColor={isUser ? color : theme.textSecondary} lineColor={isUser ? color : theme.border} />
+    <MessageBody
+      text={text}
+      writing={generating}
+      color={color}
+      actionColor={isUser ? color : theme.textSecondary}
+      lineColor={isUser ? color : theme.border}
+      linkColor={isUser ? color : theme.accent}
+      width={Math.floor((window.width - 2 * Spacing.three) * BUBBLE_SHARE) - 2 * (BUBBLE_PADDING + BUBBLE_BORDER)}
+    />
   );
+}
+
+/** The name of who wrote a turn. */
+const authorOf = (characters: Character[], turn: Turn) => characterOf(characters, turn.characterId, turn.role === 'user' ? 'user' : 'assistant');
+
+/** The message this one replies to. Tap it to go there. */
+function Quote({ turnId, color }: { turnId: string; color: string }) {
+  const turn = useChat((s) => s.turns.find((t) => t.id === turnId));
+  const author = useLibrary((s) => turn && authorOf(s.characters, turn));
+  const content = turn && activeMessage(turn)?.content;
+  if (!content) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`In reply to ${author?.name ?? 'a message'}. Go there`}
+      onPress={() => useChat.getState().jumpTo(turnId)}
+      style={[styles.quote, { borderColor: color }]}>
+      <ThemedText type="smallBold" numberOfLines={1} style={{ color }}>
+        {author?.name}
+      </ThemedText>
+      <ThemedText type="small" numberOfLines={2} style={{ color }}>
+        {excerpt(content, 160)}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+/** The persona nobody has touched says nothing that the side of the bubble doesn't. */
+const isPlainUser = (c: Character) => c.builtin && c.kind === 'user' && c.name === BUILTIN_USER_NAME && !c.avatarUri;
+
+function showPicture(c: Character): void {
+  if (c.avatarUri) useChat.getState().showPicture(c.id);
+  else useChat.getState().notify(`${c.name} has no picture yet. You can add one on the ${c.kind === 'user' ? 'persona' : 'character'}'s page.`);
 }
 
 function Chatbubble({ turn, isLast, answersUser }: Props) {
   const theme = useTheme();
-  const author = useLibrary((s) => characterOf(s.characters, turn.characterId, turn.role === 'user' ? 'user' : 'assistant'));
+  const author = useLibrary((s) => authorOf(s.characters, turn));
+  const focused = useChat((s) => s.focus?.turnId === turn.id);
+  const selecting = useChat((s) => s.selected !== null);
+  const picked = useChat((s) => !!s.selected?.includes(turn.id));
   const busy = useChat((s) => s.busy);
-  const { answer, regenerate, continueReply, retry, discard, edit, showVariant } = useChat.getState();
+  const { answer, regenerate, continueReply, retry, discard, edit, showVariant, select, setReplyTo } = useChat.getState();
   const [open, setOpen] = useState<'menu' | 'edit' | null>(null);
   const message = activeMessage(turn);
   if (!message) return null;
@@ -130,20 +185,25 @@ function Chatbubble({ turn, isLast, answersUser }: Props) {
   const generating = message.status === 'generating';
   const canRedo = !isUser && isLast && answersUser;
   const fg = isUser ? theme.onBubbleUser : theme.text;
+  const muted = isUser ? fg : theme.textSecondary;
+  const canReply = !busy && !selecting && message.status !== 'error' && !generating && !!message.content.trim();
 
-  return (
-    <View style={[styles.row, isUser ? styles.rowUser : styles.rowAssistant]}>
+  const row = (
+    <View style={[styles.row, isUser ? styles.rowUser : styles.rowAssistant, selecting && styles.rowPicking]}>
       <View
         style={[
           styles.bubble,
+          { borderColor: focused ? (isUser ? theme.text : theme.accent) : 'transparent' },
           isUser
             ? { backgroundColor: theme.bubbleUser, borderBottomRightRadius: 4 }
             : { backgroundColor: theme.bubbleAssistant, borderBottomLeftRadius: 4 },
         ]}>
-        {!isUser && author && (
+        {author && !isPlainUser(author) && (
           <View style={styles.topBar}>
-            <Avatar name={author.name} uri={author.avatarUri} size={24} />
-            <ThemedText type="smallBold" style={{ color: theme.textSecondary }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Picture of ${author.name}`} hitSlop={10} onPress={() => showPicture(author)}>
+              <Avatar name={author.name} uri={author.avatarUri} size={28} />
+            </Pressable>
+            <ThemedText type="smallBold" numberOfLines={1} style={[styles.name, { color: muted }]}>
               {author.name}
             </ThemedText>
             {message.modelName && (
@@ -154,10 +214,11 @@ function Chatbubble({ turn, isLast, answersUser }: Props) {
           </View>
         )}
 
+        {turn.replyTo && <Quote turnId={turn.replyTo} color={muted} />}
         <MessageText messageId={message.id} content={message.content} color={fg} isUser={isUser} generating={generating} />
 
         {message.pinned && (
-          <ThemedText type="small" style={[styles.note, { color: isUser ? fg : theme.textSecondary }]}>
+          <ThemedText type="small" style={[styles.note, { color: muted }]}>
             Pinned: always remembered
           </ThemedText>
         )}
@@ -217,8 +278,19 @@ function Chatbubble({ turn, isLast, answersUser }: Props) {
           onClose={() => setOpen(null)}
         />
       )}
+      {selecting && (
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: picked }}
+          accessibilityLabel={`Select the message: ${excerpt(message.content, 80)}`}
+          onPress={() => select(turn.id)}
+          style={[StyleSheet.absoluteFill, styles.picking, picked && { backgroundColor: `${theme.accent}33` }]}>
+          <Tick on={picked} />
+        </Pressable>
+      )}
     </View>
   );
+  return <SwipeToReply onReply={canReply ? () => setReplyTo(turn.id) : null}>{row}</SwipeToReply>;
 }
 
 export default memo(Chatbubble);
@@ -227,7 +299,11 @@ const styles = StyleSheet.create({
   row: { paddingHorizontal: Spacing.three, marginVertical: Spacing.one },
   rowUser: { alignItems: 'flex-end' },
   rowAssistant: { alignItems: 'flex-start' },
-  bubble: { maxWidth: '88%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18 },
+  rowPicking: { paddingLeft: 48 },
+  picking: { justifyContent: 'center', paddingLeft: Spacing.two },
+  bubble: { maxWidth: `${BUBBLE_SHARE * 100}%`, paddingHorizontal: BUBBLE_PADDING, paddingVertical: 8, borderRadius: 18, borderWidth: BUBBLE_BORDER },
+  name: { flexShrink: 1 },
+  quote: { borderLeftWidth: 3, paddingLeft: Spacing.two, marginBottom: Spacing.two, opacity: 0.85 },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginBottom: Spacing.one },
   model: { flexShrink: 1, fontSize: 12 },
   thinking: { alignSelf: 'flex-start', marginVertical: 4 },

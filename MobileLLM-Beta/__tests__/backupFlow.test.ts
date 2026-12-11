@@ -95,7 +95,7 @@ it('restores chats and pictures, and leaves no file behind', async () => {
   expect(fs.existsSync(`${mockPhone.folder}/backup.db`)).toBe(false);
 
   const [chat] = await repo.listChats(mockPhone.db!);
-  await useLibrary.getState().deleteChat(chat.id);
+  await useLibrary.getState().deleteChats([chat.id]);
   const later = await repo.createChat(mockPhone.db!, { modelId: null, title: 'Later' });
   await useChat.getState().open(later.id);
 

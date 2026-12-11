@@ -170,7 +170,17 @@ export function Field({
   );
 }
 
-export function SearchBox({ value, onChange, label }: { value: string; onChange: (text: string) => void; label: string }) {
+export function SearchBox({
+  value,
+  onChange,
+  label,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+  label: string;
+  autoFocus?: boolean;
+}) {
   const theme = useTheme();
   return (
     <View style={[styles.search, { backgroundColor: theme.backgroundElement }]}>
@@ -178,6 +188,7 @@ export function SearchBox({ value, onChange, label }: { value: string; onChange:
       <TextInput
         value={value}
         onChangeText={onChange}
+        autoFocus={autoFocus}
         placeholder={label}
         placeholderTextColor={theme.textSecondary}
         cursorColor={theme.accent}

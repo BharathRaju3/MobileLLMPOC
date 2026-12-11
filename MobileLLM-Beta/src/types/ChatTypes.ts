@@ -44,6 +44,8 @@ export interface Turn {
   /** Who wrote it; null if that character was deleted (show the built-in one). */
   characterId: string | null;
   activeMessageId: string | null;
+  /** The earlier turn the user replied to, unless that was deleted. */
+  replyTo: string | null;
   createdAt: number;
   /** All variants, oldest first. */
   messages: Message[];
@@ -52,6 +54,8 @@ export interface Turn {
 export interface Chat {
   id: string;
   title: string;
+  /** The user chose the title; otherwise it is the start of the first message. */
+  named: boolean;
   modelId: string | null;
   /** The chat's own instructions, added after the character's. */
   systemPrompt: string | null;
@@ -120,13 +124,20 @@ export interface TextItem {
   name: string;
   content: string;
   builtin: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 export type TextKind = 'scenarios' | 'system_prompts' | 'prompts';
 
 export interface Lorebook {
   id: string;
   name: string;
+  /** Who made it, and what they say about it. Never sent to the model. */
+  author: string;
+  info: string;
   entryCount: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface LoreEntry {

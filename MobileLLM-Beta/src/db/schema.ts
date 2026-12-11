@@ -228,6 +228,23 @@ const MIGRATIONS: string[] = [
     WHERE summary_until IS NOT NULL;
   ALTER TABLE chats DROP COLUMN summary_until;
   `,
+  /* 7: who made a lorebook, replies to one message, and chats with a name of their own. */ `
+  ALTER TABLE lorebooks ADD COLUMN author TEXT NOT NULL DEFAULT '';
+  ALTER TABLE lorebooks ADD COLUMN info TEXT NOT NULL DEFAULT '';
+
+  -- The earlier turn this one answers. The index is for deleting turns; it only holds replies.
+  ALTER TABLE turns ADD COLUMN reply_to TEXT REFERENCES turns(id) ON DELETE SET NULL;
+  CREATE INDEX turns_reply ON turns(reply_to) WHERE reply_to IS NOT NULL;
+
+  -- 1: the user chose the title. 0: it is the start of the first message.
+  ALTER TABLE chats ADD COLUMN named INTEGER NOT NULL DEFAULT 0;
+  UPDATE chats SET named = 1 FROM (
+    SELECT c.id, rtrim(replace(replace(c.title, ' (branch)', ''), ' (copy)', ''), '…') AS stem,
+      COALESCE((SELECT ltrim(m.content, char(9, 10, 13, 32)) FROM turns t JOIN messages m ON m.turn_id = t.id
+        WHERE t.chat_id = c.id AND t.role = 'user' ORDER BY t.position, m.id LIMIT 1), '') AS first
+    FROM chats c) AS t
+    WHERE t.id = chats.id AND t.stem <> 'New chat' AND substr(t.first, 1, length(t.stem)) <> t.stem;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

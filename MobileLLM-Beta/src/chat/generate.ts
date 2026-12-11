@@ -13,6 +13,7 @@ import type { Db } from '@/db/db';
 import { activeLore, LORE_SCAN_MESSAGES } from '@/chat/lore';
 import { estimateTokens, fitHistory, MESSAGE_OVERHEAD, REPLY_TOKENS } from '@/chat/memory';
 import { fillNames, systemPromptFor, userName } from '@/chat/persona';
+import { plainText } from '@/chat/markup';
 import { lengthInstruction, samplerOf } from '@/chat/settings';
 import * as repo from '@/db/repo';
 import { getText, loreForChat } from '@/db/roleplay';
@@ -46,13 +47,27 @@ const MIN_SCALE = 0.25;
 export const CONTINUE_PROMPT =
   'Continue your previous reply exactly where it stopped. Do not repeat what you already wrote and do not comment on continuing.';
 
-/** The transcript the model sees: each turn's shown message, minus failed or empty ones. */
-export function transcriptOf(turns: Turn[]): ChatMessage[] {
+/** Enough of a message to know which one is meant. */
+const QUOTE_LENGTH = 300;
+export function excerpt(content: string, length = QUOTE_LENGTH): string {
+  const text = plainText(content).replace(/\s+/g, ' ').trim();
+  return text.length > length ? `${text.slice(0, length).trimEnd()}…` : text;
+}
+
+/** A message as the model reads it: with the one it replies to, which is somewhere in `all`. */
+function withQuote(content: string, replyTo: string | null, all: Turn[]): string {
+  const quoted = replyTo ? all.find((t) => t.id === replyTo) : undefined;
+  const text = quoted && excerpt(activeMessage(quoted)?.content ?? '');
+  return text ? `[Replying to ${quoted.role === 'user' ? 'my' : 'your'} earlier message: "${text}"]\n\n${content}` : content;
+}
+
+/** The transcript the model sees: each turn's shown message, minus failed or empty ones. `all`: the whole chat. */
+export function transcriptOf(turns: Turn[], all: Turn[] = turns): ChatMessage[] {
   const out: ChatMessage[] = [];
   for (const turn of turns) {
     const m = activeMessage(turn);
     if (!m || m.status === 'error' || m.status === 'generating' || !m.content.trim()) continue;
-    out.push({ role: turn.role, content: m.content });
+    out.push({ role: turn.role, content: withQuote(m.content, turn.replyTo, all) });
   }
   return out;
 }
@@ -99,7 +114,7 @@ async function contextFor(db: Db, chat: Chat, turns: Turn[], prompt: string, con
   const scenario = await getText(db, 'scenarios', fresh.scenarioId);
 
   // The summary stands in for the turns it covers.
-  const transcript = transcriptOf(afterSummary(fresh, turns));
+  const transcript = transcriptOf(afterSummary(fresh, turns), turns);
   // Models expect the user to speak first, so a greeting goes into the system prompt.
   const firstUser = transcript.findIndex((m) => m.role === 'user');
   const history = firstUser < 0 ? [] : transcript.slice(firstUser);
@@ -183,7 +198,7 @@ async function generate(
             req.prompt,
             onToken,
             // Carrying on with a reply must not start by reacting to the reminder.
-            { systemPrompt, sampler, reminder: prefix ? undefined : reminder },
+            { systemPrompt, sampler, reminder: prefix ? undefined : reminder, modelId: chat.modelId ?? undefined },
             deps.signal,
           );
         } catch (e) {
@@ -216,11 +231,11 @@ async function generate(
   }
 }
 
-/** User sent `text`: store it and stream the reply into a new assistant turn. */
-export async function respond(deps: GenerateDeps, chat: Chat, turns: Turn[], text: string): Promise<void> {
-  await repo.addTurn(deps.db, chat.id, 'user', text);
+/** User sent `text`, perhaps in reply to one earlier turn: store it and stream the reply into a new assistant turn. */
+export async function respond(deps: GenerateDeps, chat: Chat, turns: Turn[], text: string, replyTo: string | null = null): Promise<void> {
+  await repo.addTurn(deps.db, chat.id, 'user', text, 'complete', replyTo);
   const reply = await repo.addTurn(deps.db, chat.id, 'assistant', '', 'generating');
-  await generate(deps, chat, { turns, prompt: text, target: reply.messages[0] });
+  await generate(deps, chat, { turns, prompt: withQuote(text, replyTo, turns), target: reply.messages[0] });
 }
 
 /** Answer the user's last message when it has no reply: it was deleted, or the chat was branched there. */
@@ -235,7 +250,7 @@ function promptFor(turns: Turn[], index: number): { before: Turn[]; prompt: stri
   const userTurn = turns[index - 1];
   const prompt = userTurn && userTurn.role === 'user' ? activeMessage(userTurn)?.content : undefined;
   if (!prompt) throw new Error('This reply has no message to answer.');
-  return { before: turns.slice(0, index - 1), prompt };
+  return { before: turns.slice(0, index - 1), prompt: withQuote(prompt, userTurn.replyTo, turns) };
 }
 
 function lastAssistant(turns: Turn[], turnId: string): number {
@@ -309,7 +324,7 @@ export async function summarise(deps: GenerateDeps, chat: Chat, turns: Turn[]): 
   const members = await repo.getChatMembers(deps.db, chat.id);
   const lines = covered.flatMap((turn) => {
     const name = turn.role === 'user' ? userName(members.user) : members.partner.name;
-    return transcriptOf([turn]).map((m) => `${name}: ${m.content.trim()}`);
+    return transcriptOf([turn], turns).map((m) => `${name}: ${m.content.trim()}`);
   });
   if (!until || !lines.length) throw new Error('There is nothing to summarise yet. The newest messages are always kept as they are.');
 
@@ -335,7 +350,7 @@ export async function summarise(deps: GenerateDeps, chat: Chat, turns: Turn[]): 
       [],
       prompt,
       () => {},
-      { systemPrompt: SUMMARY_SYSTEM, sampler: { temperature: 0.3, topK: 40, topP: 0.9 } },
+      { systemPrompt: SUMMARY_SYSTEM, sampler: { temperature: 0.3, topK: 40, topP: 0.9 }, modelId: chat.modelId ?? undefined },
       deps.signal,
     );
     if (result.stopped) return false;
@@ -344,4 +359,48 @@ export async function summarise(deps: GenerateDeps, chat: Chat, turns: Turn[]): 
   }
   await repo.setChatSummary(deps.db, chat.id, summary, until);
   return true;
+}
+
+// ---------------------------------------------------------------- names -----
+
+const NAME_SYSTEM = 'You name conversations. You answer with a short title and nothing else.';
+/** How the chat began and what it is about now; a name needs no more. */
+const NAME_FIRST = 4;
+const NAME_LAST = 4;
+const MAX_NAME = 60;
+
+/** A title out of whatever the model wrote around it, or empty. */
+export function cleanName(text: string): string {
+  const lines = plainText(text.replace(/<think>[\s\S]*?(<\/think>|$)/gi, '')).split('\n');
+  const line = lines.map((l) => l.trim()).find((l) => l && !/^(here|sure|okay|ok)\b.*:$/i.test(l)) ?? '';
+  const name = line
+    .replace(/^(?:chat |suggested )?(?:title|name)\s*:\s*/i, '')
+    .replace(/^["'“”‘’«»`\s]+|["'“”‘’«»`\s]+$/g, '')
+    .replace(/[.,;:]+$/, '');
+  return name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 1).trimEnd()}…` : name;
+}
+
+/** Ask the chat's model, which must be loaded, for a name. Null when it was stopped. */
+export async function suggestName(deps: GenerateDeps, chat: Chat): Promise<string | null> {
+  const turns = await repo.loadTurns(deps.db, chat.id);
+  const members = await repo.getChatMembers(deps.db, chat.id);
+  const said = turns.filter((t) => transcriptOf([t]).length > 0);
+  if (!said.some((t) => t.role === 'user')) throw new Error('There is nothing to name yet. Write a message first.');
+  const picked = said.filter((_, i) => i < NAME_FIRST || i >= said.length - NAME_LAST);
+  const lines = picked.map((t) => {
+    const who = t.role === 'user' ? userName(members.user) : members.partner.name;
+    return `${who}: ${excerpt(activeMessage(t)!.content, 400)}`;
+  });
+  const result = await deps.engine.generate(
+    `${chat.id}:name`,
+    [],
+    `${lines.join('\n\n')}\n\nGive this conversation a title of two to six words, in the language it is written in. Write only the title.`,
+    () => {},
+    { systemPrompt: NAME_SYSTEM, sampler: { temperature: 0.8, topK: 40, topP: 0.95 }, modelId: chat.modelId ?? undefined },
+    deps.signal,
+  );
+  if (result.stopped) return null;
+  const name = cleanName(result.text);
+  if (!name) throw new Error("The model didn't come up with a name. Try again.");
+  return name;
 }

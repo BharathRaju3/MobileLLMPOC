@@ -14,14 +14,14 @@ right place. Where a name differs, the code's name is the one in use.
 | `charId` | `id` | The table name already says "char" |
 | `charName` | `name` | |
 | `charDefinition` | `definition` | |
-| (picture) | `avatar_uri` | A 256 px JPEG in the app's `avatars/` folder |
+| (picture) | `avatar_uri` | A JPEG of up to 640 px in the app's `avatars/` folder |
 | `charRoleInChat` | table `chat_members` (`chat_id`, `role`, `character_id`) | `role` is `partner` (who you chat with) or `user` (who you are) |
 
 ### chat
 
 | ER diagram | Code | Notes |
 |---|---|---|
-| `chatName` | `chats.title` | |
+| `chatName` | `chats.title` | `chats.named` is 1 when the user chose it, 0 when it is the start of the first message |
 | `llmUsed` | `chats.model_id` | |
 | (chat preferences) | `chats.settings_json` | NULL: the chat follows the app defaults |
 | (chat theme, PRD B30) | `chats.accent` | NULL: the chat follows the app theme |
@@ -37,7 +37,12 @@ right place. Where a name differs, the code's name is the one in use.
 | Partner & User per turn | `turns.character_id` | Who wrote the turn; earlier turns keep their author after a switch |
 | `activeMsg` | `turns.active_message_id` | The variant shown when a reply was regenerated |
 | `parentTurn` | not stored | A chat is one line of turns, in the order of `turns.position` |
-| `replyToMsg` | not stored | |
+| `replyToMsg` | `turns.reply_to` | Points at a turn, not at one version of it |
+
+### lorebook
+
+Not in the original diagram. `lorebooks.author` and `lorebooks.info` say who made it; a character's are in `characters.card_json`,
+where imported cards have them.
 
 ### llms
 
@@ -65,9 +70,11 @@ preference doesn't need a schema change.
 | (scenario last picked) | `last_scenario_id` |
 | (the app's system prompt, PRD B58) | `system_prompt_id` (unset: the built-in Default) |
 | (chat summaries, PRD B68) | `summaries` (`auto` or `off`; unset: ask) |
-| (chat last opened, PRD 35) | `last_chat_id`; `start_on_list` is set when the app should open on the chat list |
+| (chat last opened, PRD 35) | `last_chat_id`; `resume_last_chat` is set when the app should open on it |
 | (app lock, NFR) | `app_lock` (seconds away before it locks; unset: off) |
 | (hide chats in recent apps) | `hide_in_recents` |
+| (how lists are sorted, PRD B37) | `list_sorts` (JSON: only lists not in their default order) |
+| (key for other apps, PRD B71) | `server_key` |
 | (first-run guide finished, PRD B14) | `onboarded` |
 
 ## Screens and labels (SiteMap, PRD → app)
@@ -77,4 +84,5 @@ preference doesn't need a schema change.
 | AI Models | Models (tab) |
 | Chat Options | Chat settings |
 | Setting profiles | Presets (Precise, Balanced, Creative, plus your own) |
+| Expose the model as an API | Share a model, under Models |
 | User profile / user character | Persona, under Characters → My personas |

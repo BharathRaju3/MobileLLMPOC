@@ -84,6 +84,8 @@ export interface Sampler {
 
 /** Everything that defines a conversation besides its messages. */
 export interface ConversationSetup {
+  /** The model this is meant for. If another one was loaded in the meantime, the request fails instead. */
+  modelId?: string;
   /** Goes to the model after the new message, but isn't part of the conversation. */
   reminder?: string;
   systemPrompt?: string;

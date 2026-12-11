@@ -22,6 +22,14 @@ Checked on a phone (POCO F7):
 - **Replies in the background**: a foreground service keeps a reply going with the
   screen off or another app in front.
 - **No lost text**: a "Continue" that fails keeps what was already written.
+- **Formatted messages**: bold, italics and `*actions*`, headings, lists, quotes and code.
+- **App lock** (Settings → Privacy, off by default): the phone's fingerprint, face or PIN when the
+  app opens or comes back. Chats can be hidden in the recent apps; on Android 12 that blocks
+  screenshots too.
+- **Backup and restore**: everything in one file, encrypted with a password of yours. API keys and
+  models are left out. A forgotten password can't be recovered.
+- **Branches** link to the chat they came from.
+- **Card reminders** (post-history instructions).
 
 Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)):
 
@@ -38,16 +46,26 @@ Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](
 - **Feedback**: "Taking long? Abort" after 10 seconds without new text, and a note that
   closing the app may stop a reply.
 - **First-run guide**.
-- **Formatted messages**: bold, italics and `*actions*`, headings, lists, quotes and code.
-  HTML is planned for the next phase; until then it shows as plain text.
-- **App lock** (Settings → Privacy, off by default): the phone's fingerprint, face or PIN when the
-  app opens or comes back. Chats can be hidden in the recent apps; on Android 12 that blocks
-  screenshots too.
-- **Backup and restore**: everything in one file, encrypted with a password of yours. API keys and
-  models are left out. A forgotten password can't be recovered.
-- **Opens on the last chat** if you turn that on in Settings (off by default, so a chat isn't shown by accident), shows which model wrote a reply, and links a
-  branch to the chat it came from.
-- **Card reminders** (post-history instructions) and **secondary keywords** in lorebooks.
+- **Opens on the last chat** if you turn that on in Settings (off by default, so a chat isn't
+  shown by accident), and shows which model wrote a reply.
+- **Secondary keywords** in lorebooks.
+- **Select several** items with a long press (messages: "Select messages" in a message's … menu) to
+  delete them, or to export chats, characters and lorebooks. Several become one ZIP file, and the
+  app can import a ZIP of characters or lorebooks.
+- **HTML** in messages and creator notes, shown the way its maker styled it. Scripts never run, and
+  pictures from the internet stay off until you tap.
+- **Author and information** for characters and lorebooks: editable, imported and exported, and
+  never sent to the model.
+- **Share a model** (Models tab, off by default): other apps can use a model on this phone through
+  an OpenAI-style API with a key. See [below](#share-a-model-with-other-apps).
+- **Find things**: search and sort in every list except models, filters where they help, search inside a chat, and
+  a button to jump to the top.
+- **Reply to one message** by swiping it or from its menu. The quote leads back to the original.
+- **Chat list**: each chat shows the character, then its name (or the latest message), then the
+  model. Renaming a chat can suggest a name.
+- **PDF**: export a chat as a PDF or as text.
+- **Pictures**: tap one in a chat for a floating window you can move, resize and close.
+- **Double tap the character's name** in a chat to open its page; Back returns to the chat.
 
 ## Build and run
 
@@ -159,6 +177,20 @@ For the debug APK, also run Metro: `docker compose up -d metro`, then
 
 Models run only on real ARM phones; x86 emulators can show the UI but can't load a model.
 
+### Share a model with other apps
+
+Models tab → Share a model. Other apps use the address and key shown there like OpenAI's:
+
+```bash
+adb forward tcp:8642 tcp:8642      # to try it from a computer over USB
+curl http://127.0.0.1:8642/v1/chat/completions -H "Authorization: Bearer <key>" \
+  -H "Content-Type: application/json" \
+  -d '{"messages": [{"role": "user", "content": "Hello"}], "stream": true}'
+```
+
+`GET /v1/models` and `POST /v1/chat/completions` are there, for text only. Other devices can connect
+only if "Allow devices on the same Wi-Fi" is on too.
+
 ### Checks
 
 ```bash
@@ -186,6 +218,7 @@ src/
     welcome.tsx           first-run guide
     personas.tsx          My personas
     settings.tsx          appearance, chat defaults, chat memory, app lock, privacy
+    server.tsx            share a model with other apps
     backup.tsx            make or restore a backup
   engine/
     types.ts              LLMEngine interface: the only thing the app knows about inference
@@ -193,6 +226,7 @@ src/
     api.ts                OpenAI-style APIs, and RoutingEngine, which picks the engine for a model
     mock.ts               test implementation
     manager.ts            the one engine: queue (one load/generation at a time), context tracking
+    server.ts             answers other apps' requests: the OpenAI-style API
   chat/
     generate.ts           generate() + respond / answer / regenerate / continueReply / retry, and summarise()
     memory.ts             context window size, and which messages fit in it
@@ -202,17 +236,21 @@ src/
     settings.ts           temperature, top-k, top-p, reply length, presets
   db/                     encrypted SQLite (SQLCipher): schema + migrations; repo.ts and roleplay.ts hold all SQL,
                           backup.ts copies it to and from a backup file
-  formats/                character cards, lorebooks and PNG text, without files or database
+  formats/                character cards, lorebooks, PNG text, ZIP, HTML and exported chats, without files or database
   characters/             pictures, and import/export (transfer.ts)
   files.ts                the system's file pickers
   backup.ts               making and restoring a backup: files, pictures, refreshing the app
   models/                 catalog, compatibility + storage rules, download/import/delete
-  state/                  zustand stores: engine status, library (chats/models), open chat, theme, app lock; awake.ts keeps
-                          the screen on and the app running during a reply
-  components/             ChatArea, Chatbubble, ChatBox, pickers, Sheets (pop-ups), ui (buttons, fields, banners)
+  state/                  zustand stores: engine status, library (chats/models), open chat, theme, app lock, sharing a
+                          model; awake.ts keeps the screen on and the app running during a reply; lists.ts sorts and filters
+  hooks/                  what the lists share: search and sort, selecting, importing, the Back button
+  components/             ChatArea, Chatbubble, MessageBody (text or HTML), ChatBox, pickers, Lists (search bar, selection
+                          bar, jump to top), Sheets (pop-ups), ui (buttons, fields, banners)
   types/ChatTypes.ts      domain types
 modules/background-work/  Android foreground service (a local Expo module, Kotlin)
 modules/phone/            hides the preview in recent apps, and saves big files (the same, Kotlin)
+modules/html-view/        the locked-down viewer for HTML (the same, Kotlin)
+modules/api-server/       the small web server behind "Share a model" (the same, Kotlin)
 __tests__/                unit tests; screens.test.tsx renders every screen with a mock model
 ```
 
@@ -253,11 +291,14 @@ __tests__/                unit tests; screens.test.tsx renders every screen with
   checks storage before downloading. Unsupported models can't be downloaded.
 - **Integrity.** Catalog downloads are SHA-256 verified and resume after
   interruptions. Imports are inspected and rejected unless they are a chat model.
+- **HTML is somebody else's.** It is shown in a WebView with scripts, files and storage off, and with
+  no internet until the user taps for pictures. While a reply is being written it is plain text.
+- **The API server trusts nobody.** The key is checked before the body of a request is read, only this phone (or,
+  if allowed, the local network) may connect, websites can't use it, and it can't reach the database.
 - **Privacy.** Logs carry timings only (`[perf] ttft_ms=… tps=…`), never chat text.
 
 ## Not built yet
 
-Serving the model as an API to other apps, image and voice input, PDF export, HTML cards,
-search inside a chat, live performance figures, mascot, background downloads, ads and
+Image and voice input, background downloads, live performance figures, mascot, ads and
 payments, the web app and the iOS build. The
 [PRD](../Project_Docs/Beta/PRD.xlsx) has the status of every story.

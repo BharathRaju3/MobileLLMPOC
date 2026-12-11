@@ -78,7 +78,17 @@ jest.mock('@/backup', () => ({
   discardBackup: jest.fn(async () => {}),
   restoreBackup: jest.fn(async () => ({ chats: 2, characters: 1 })),
 }));
-jest.mock('@/files', () => ({ pickFile: jest.fn(), saveFile: jest.fn(async () => true), safeFileName: (n: string) => n }));
+jest.mock('@/files', () => ({
+  pickFile: jest.fn(),
+  saveFile: jest.fn(async () => true),
+  saveZip: jest.fn(async () => true),
+  savePdf: jest.fn(async () => true),
+  pdfFrom: jest.fn(async () => new Uint8Array([1])),
+  withTemporaryFile: (_name: string, _bytes: Uint8Array, task: (uri: string) => unknown) => task('file:///t'),
+  safeFileName: (n: string) => n,
+}));
+jest.mock('expo-network', () => ({ getIpAddressAsync: async () => '192.168.1.7' }));
+jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(n).fill(7) }));
 jest.mock('@/models/manage', () => ({
   useDownloads: (pick: (s: object) => unknown) => pick({ progress: {}, errors: {} }),
   deviceSummary: () => ({ label: 'Test phone', totalRamBytes: 12e9, cpuArchitectures: ['arm64-v8a'] }),
@@ -161,6 +171,7 @@ const SCREENS = {
   apiModel: () => require('@/app/api-model/[id]'),
   welcome: () => require('@/app/welcome'),
   backup: () => require('@/app/backup'),
+  server: () => require('@/app/server'),
 };
 
 const API = { baseUrl: 'https://api.example.com/v1', model: 'big', key: 'secret', contextTokens: 32768 };
@@ -222,7 +233,7 @@ it('opens on the last chat, once, and "Back" stays on the list', async () => {
   expect(mockRouter.push).toHaveBeenCalledTimes(1);
   await act(async () => {
     await useLibrary.getState().setResume(false);
-    await useLibrary.getState().deleteChat(w.chat.id);
+    await useLibrary.getState().deleteChats([w.chat.id]);
   });
   expect(useLibrary.getState()).toMatchObject({ lastChatId: null, resume: false });
 });
@@ -641,4 +652,243 @@ it('a character exported as JSON comes back the same, and one with gaps points t
   await show(SCREENS.characters);
   await tap('Import a character');
   expect(alerts.at(-1)!.text).toContain("Couldn't import that file");
+});
+
+/** Press and hold an item of a list. */
+async function hold(label: string) {
+  await act(async () => find(label, 'onLongPress').props.onLongPress());
+}
+
+it('a message replies to another: from its menu or a swipe, quoted above the box and in the chat', async () => {
+  const w = await world();
+  await show(SCREENS.chat, { id: w.chat.id });
+  const menu = async () => {
+    const [more] = tree!.root.findAll((n) => matches(n, 'More', 'onPress') && n.props.label === 'More');
+    await act(async () => more.props.onPress());
+  };
+  await menu();
+  await tap('Reply');
+  expect(words()).toContain('Replying to  Mira');
+  await tap("Don't reply to this message");
+  expect(words()).not.toContain('Replying to');
+  await menu();
+  await tap('Reply');
+  await type('Message', 'Thanks.');
+  await tap('Send message');
+  expect(words()).not.toContain('Replying to');
+  const { turns } = useChat.getState();
+  expect(turns[1].replyTo).toBe(turns[0].id);
+  expect(mockModel.sent.at(-1)).toContain('Welcome aboard, User.');
+  await tap('In reply to Mira. Go there');
+  expect(useChat.getState().focus).toEqual({ turnId: turns[0].id });
+});
+
+it('search in a chat steps through the matches, newest first', async () => {
+  const w = await world();
+  const first = await repo.addTurn(w.db, w.chat.id, 'user', 'The *Kraken* sleeps');
+  await repo.addTurn(w.db, w.chat.id, 'assistant', 'Does it?');
+  const last = await repo.addTurn(w.db, w.chat.id, 'user', 'a kraken never does');
+  await show(SCREENS.chat, { id: w.chat.id });
+  await tap('Search in this chat');
+  await type('Search this chat', 'KRAKEN');
+  expect(words()).toContain('2/2');
+  expect(useChat.getState().focus?.turnId).toBe(last.id);
+  await tap('Earlier match');
+  expect(words()).toContain('1/2');
+  expect(useChat.getState().focus?.turnId).toBe(first.id);
+  await expect(tap('Earlier match')).rejects.toThrow('disabled');
+  await type('Search this chat', 'whale');
+  expect(words()).toContain('None');
+  await tap('Close the search');
+  expect(words()).not.toContain('None');
+});
+
+it('several messages are deleted at once, after one question', async () => {
+  const w = await world();
+  for (const text of ['one', 'two', 'three']) await repo.addTurn(w.db, w.chat.id, 'user', text);
+  await show(SCREENS.chat, { id: w.chat.id });
+  const [more] = tree!.root.findAll((n) => matches(n, 'More', 'onPress') && n.props.label === 'More');
+  await act(async () => more.props.onPress());
+  await tap('Select messages');
+  await tap('Select the message: one');
+  expect(words()).toContain('2 selected');
+  await tap('Delete the selected ones');
+  expect(alerts.at(-1)!.text).toContain('Delete 2 messages?');
+  await answer('Delete');
+  expect((await repo.loadTurns(w.db, w.chat.id)).map((t) => activeMessage(t)!.content)).toEqual(['Welcome aboard, User.', 'two']);
+  expect(words()).not.toContain('selected');
+});
+
+it('a picture opens over the chat, and two taps on the name open the character', async () => {
+  const w = await world();
+  await show(SCREENS.chat, { id: w.chat.id });
+  await tap('Picture of Mira');
+  expect(words()).toContain('Mira has no picture yet');
+  await act(async () => {
+    await repo.updateCharacter(w.db, w.mira.id, { avatarUri: 'file:///mira.jpg' });
+    await useLibrary.getState().refresh();
+  });
+  await tap('Picture of Mira');
+  expect(useChat.getState().pictureOf).toBe(w.mira.id);
+  await tap('Close the picture');
+  expect(useChat.getState().pictureOf).toBeNull();
+
+  const title = () => find('Mira: New chat', 'onPress').props;
+  const at = (timestamp: number) => act(async () => title().onPress({ nativeEvent: { timestamp } }));
+  await at(1000);
+  await at(2000); // too slow to be one gesture
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  await at(2200);
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/character/[id]', params: { id: w.mira.id } });
+});
+
+it('a chat tile shows the character, then the name it was given or the latest message; the model can suggest one', async () => {
+  const w = await world();
+  await repo.addTurn(w.db, w.chat.id, 'user', 'Where to?');
+  await repo.addTurn(w.db, w.chat.id, 'assistant', '<div>**North**</div>');
+  await useLibrary.getState().refresh();
+  await show(SCREENS.home);
+  expect(words()).toContain('Mira');
+  expect(words()).toContain('North');
+  expect(words()).not.toMatch(/Where to\?|div|\*/);
+  await tap('Options for Where to?');
+  await tap('Suggest a name');
+  await settle();
+  expect((await repo.getChat(w.db, w.chat.id))!.named).toBe(false); // not before "Save"
+  await tap('Save');
+  expect(await repo.getChat(w.db, w.chat.id)).toMatchObject({ title: 'alpha beta gamma', named: true });
+  expect(words()).toContain('alpha beta gamma');
+  expect(words()).not.toContain('North');
+});
+
+it('chats: filter, sort, and delete or export several', async () => {
+  const w = await world();
+  const files = jest.requireMock('@/files');
+  for (const title of ['Beta', 'Alpha', 'Gamma']) {
+    const chat = await repo.createChat(w.db, { modelId: w.model.id, title });
+    await repo.addTurn(w.db, chat.id, 'user', `in ${title}`);
+  }
+  await useLibrary.getState().refresh();
+  await show(SCREENS.home);
+  await tap('Filter');
+  await tap('Mira');
+  expect(words()).not.toContain('Alpha');
+  await tap('Remove the filter Mira');
+  await tap('Sort: Last used');
+  await tap('Name, A to Z');
+  expect(words()).toMatch(/Alpha.*Beta.*Gamma/);
+  await act(async () => useLibrary.getState().refresh());
+  expect(useLibrary.getState().sorts.chats).toBe('name'); // remembered
+
+  await hold('Open chat Alpha');
+  await tap('Select chat Beta');
+  await tap('Export the selected ones');
+  await answer('As text');
+  const [name, list] = files.saveZip.mock.calls[0];
+  expect([name, ...list.map((f: { name: string }) => f.name)]).toEqual(['Chats', 'Alpha.txt', 'Beta.txt']);
+  expect(await list[0].make()).toContain('You:\nin Alpha');
+  await hold('Open chat Alpha');
+  await tap('Export the selected ones');
+  await answer('As PDF');
+  expect(files.savePdf.mock.calls[0][1]).toContain('<h1>Alpha</h1>');
+  await hold('Open chat Alpha');
+  // A search hides what was picked: it must not be deleted unseen.
+  await tap('Select chat Gamma');
+  await type('Search your chats', 'gamma');
+  await settle(400);
+  expect(words()).toContain('1 selected');
+  await tap('Delete the selected ones');
+  await answer('Delete');
+  expect((await repo.listChats(w.db)).map((c) => c.title).sort()).toEqual(['Alpha', 'Beta', 'New chat']);
+});
+
+it('characters: several go into one ZIP, come back from it, and built-in ones stay', async () => {
+  const w = await world();
+  const files = jest.requireMock('@/files');
+  await repo.createCharacter(w.db, { kind: 'assistant', name: 'Bo', definition: 'A cook.', cardJson: JSON.stringify({ tags: ['food'], creator: 'Sam' }) });
+  await useLibrary.getState().refresh();
+  await show(SCREENS.characters);
+  expect(words()).toContain('by  Sam');
+  await hold('Edit Bo');
+  await tap('Select all');
+  expect(words()).toContain('3 selected');
+  await tap('Export the selected ones');
+  const list: { name: string; make: () => Promise<string> }[] = files.saveZip.mock.calls[0][1];
+  expect(list.map((f) => f.name)).toEqual(['Assistant.json', 'Bo.json', 'Mira.json']);
+
+  await hold('Edit Bo');
+  await tap('Select all');
+  await tap('Delete the selected ones');
+  expect(alerts.at(-1)!.text).toContain('Delete 2 characters?');
+  await answer('Delete');
+  expect((await repo.listCharacters(w.db, 'assistant')).map((c) => c.name)).toEqual(['Assistant']);
+
+  const { zipSync } = jest.requireActual('fflate');
+  const utf8 = (text: string) => new TextEncoder().encode(text);
+  const bytes = zipSync({
+    'Bo.json': utf8(await list[1].make()),
+    'Isles.json': utf8(JSON.stringify({ name: 'Isles 2', description: 'About', entries: { 0: { key: ['a'], content: 'c' } } })),
+    'bad.json': utf8('{}'),
+  });
+  files.pickFile.mockResolvedValueOnce({ name: 'c.zip', uri: 'file:///z', bytes, done: jest.fn(async () => {}) });
+  await tap('Import a character');
+  expect(alerts.at(-1)!.text).toContain('Imported 1 character and 1 lorebook');
+  expect(alerts.at(-1)!.text).toContain('bad.json');
+  expect((await repo.listCharacters(w.db, 'assistant')).map((c) => c.name)).toEqual(['Assistant', 'Bo']);
+  expect((await rp.listLorebooks(w.db)).map((b) => b.name)).toContain('Isles 2');
+});
+
+it('lorebooks, personas and prompts: pick several and delete them, but not the built-in one', async () => {
+  const w = await world();
+  const me = await repo.createCharacter(w.db, { kind: 'user', name: 'Sam' });
+  await rp.saveText(w.db, 'prompts', null, 'Again', 'Again.');
+  await useLibrary.getState().refresh();
+  await show(SCREENS.lorebooks);
+  await hold('Open Isles');
+  await tap('Delete the selected ones');
+  await answer('Delete');
+  expect(await rp.listLorebooks(w.db)).toEqual([]);
+  await show(SCREENS.personas);
+  await hold('Use Sam for new chats');
+  await tap('Select You');
+  expect(words()).toContain('1 selected');
+  await tap('Delete the selected ones');
+  await answer('Delete');
+  expect(await repo.getCharacter(w.db, me.id)).toBeNull();
+  await show(SCREENS.texts, { kind: 'prompts' });
+  await hold('Open Again');
+  await tap('Select all');
+  await tap('Delete the selected ones');
+  expect(alerts.at(-1)!.text).toContain('Delete 2 prompts?');
+  await answer('Delete');
+  expect(await rp.listTexts(w.db, 'prompts')).toEqual([]);
+});
+
+it('author and information are edited on the page, shown with their HTML as words, and kept from the model', async () => {
+  const w = await world();
+  await show(SCREENS.character, { id: w.mira.id });
+  await type('Author', 'Sam');
+  await type('Information', '<div>Best played *slowly*</div>');
+  await tap('Save');
+  await show(SCREENS.character, { id: w.mira.id });
+  expect(words()).toContain('slowly');
+  expect(words()).not.toContain('div');
+  await show(SCREENS.chat, { id: w.chat.id });
+  await type('Message', 'Hi');
+  await tap('Send message');
+  expect(`${mockModel.systemPrompt}${JSON.stringify(mockModel.context)}`).not.toMatch(/slowly|Sam/);
+  await show(SCREENS.lorebook, { id: w.book });
+  await type('Author', 'Ann');
+  await tap('Save');
+  expect(await rp.getLorebook(w.db, w.book)).toMatchObject({ author: 'Ann', entries: [{ name: 'Port' }] });
+});
+
+it('sharing a model explains itself, and says when the build has no server', async () => {
+  const w = await world();
+  await show(SCREENS.server);
+  expect(words()).toContain("can't share models");
+  expect(words()).toContain('mllm-0707••••');
+  expect(await repo.getPref(w.db, repo.PREF_SERVER_KEY)).toMatch(/^mllm-[0-9a-f]{48}$/);
+  await act(async () => find('Allow devices on the same Wi-Fi', 'onChange').props.onChange(true));
+  expect(alerts.at(-1)!.text).toContain("isn't encrypted");
 });

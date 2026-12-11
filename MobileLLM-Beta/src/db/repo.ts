@@ -32,6 +32,7 @@ const now = () => Date.now();
 interface ChatRow {
   id: string;
   title: string;
+  named: number;
   model_id: string | null;
   system_prompt: string | null;
   settings_json: string | null;
@@ -51,6 +52,7 @@ interface TurnRow {
   role: Role;
   active_message_id: string | null;
   character_id: string | null;
+  reply_to: string | null;
   created_at: number;
 }
 interface MessageRow {
@@ -111,6 +113,7 @@ const toCharacter = (r: CharacterRow): Character => ({
 const toChat = (r: ChatRow): Chat => ({
   id: r.id,
   title: r.title,
+  named: r.named === 1,
   modelId: r.model_id,
   systemPrompt: r.system_prompt,
   settings: parseSettings(r.settings_json),
@@ -167,6 +170,7 @@ export async function createChat(
   const chat: Chat = {
     id: uuidv7(),
     title: opts.title ?? NEW_CHAT_TITLE,
+    named: opts.title !== undefined,
     modelId: opts.modelId,
     systemPrompt: null,
     settings: null,
@@ -182,8 +186,8 @@ export async function createChat(
   const personaId = opts.personaId ?? (await getPref(db, PREF_DEFAULT_PERSONA)) ?? BUILTIN_USER_ID;
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      'INSERT INTO chats (id, title, model_id, system_prompt, scenario_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [chat.id, chat.title, chat.modelId, chat.systemPrompt, chat.scenarioId, chat.createdAt, chat.updatedAt],
+      'INSERT INTO chats (id, title, named, model_id, system_prompt, scenario_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [chat.id, chat.title, chat.named ? 1 : 0, chat.modelId, chat.systemPrompt, chat.scenarioId, chat.createdAt, chat.updatedAt],
     );
     await setMember(db, chat.id, 'partner', opts.partnerId ?? BUILTIN_ASSISTANT_ID);
     await setMember(db, chat.id, 'user', personaId);
@@ -238,8 +242,13 @@ export async function listChats(db: Db): Promise<ChatListItem[]> {
   }));
 }
 
-export async function deleteChat(db: Db, id: string): Promise<void> {
-  await db.runAsync('DELETE FROM chats WHERE id = ?', [id]);
+export const deleteChat = (db: Db, id: string): Promise<void> => deleteChats(db, [id]);
+
+/** All of them, or none if it fails. */
+export async function deleteChats(db: Db, ids: string[]): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    for (const id of ids) await db.runAsync('DELETE FROM chats WHERE id = ?', [id]);
+  });
 }
 
 export async function setChatModel(db: Db, chatId: string, modelId: string): Promise<void> {
@@ -260,7 +269,7 @@ export async function setChatAccent(db: Db, chatId: string, accent: string | nul
 }
 
 export async function renameChat(db: Db, chatId: string, title: string): Promise<void> {
-  if (title.trim()) await db.runAsync('UPDATE chats SET title = ? WHERE id = ?', [title.trim(), chatId]);
+  if (title.trim()) await db.runAsync('UPDATE chats SET title = ?, named = 1 WHERE id = ?', [title.trim(), chatId]);
 }
 
 export async function setChatPinned(db: Db, chatId: string, pinned: boolean): Promise<void> {
@@ -303,23 +312,26 @@ export async function copyChat(db: Db, chatId: string, until?: string): Promise<
   const keepSummary = end === undefined || (chat.summaryUntil !== null && chat.summaryUntil <= end);
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO chats (id, title, model_id, system_prompt, settings_json, accent, scenario_id, summary, summary_position, parent_id, created_at, updated_at)
-       SELECT ?, ?, model_id, system_prompt, settings_json, accent, scenario_id, ?, ?, ?, ?, ? FROM chats WHERE id = ?`,
+      `INSERT INTO chats (id, title, named, model_id, system_prompt, settings_json, accent, scenario_id, summary, summary_position, parent_id, created_at, updated_at)
+       SELECT ?, ?, named, model_id, system_prompt, settings_json, accent, scenario_id, ?, ?, ?, ?, ? FROM chats WHERE id = ?`,
       [id, `${chat.title} (${until ? 'branch' : 'copy'})`, keepSummary ? chat.summary : null, keepSummary ? chat.summaryUntil : null, until ? chatId : null, now(), now(), chatId],
     );
     await db.runAsync('INSERT INTO chat_members (chat_id, role, character_id) SELECT ?, role, character_id FROM chat_members WHERE chat_id = ?', [id, chatId]);
     await db.runAsync('INSERT INTO chat_lorebooks (chat_id, lorebook_id) SELECT ?, lorebook_id FROM chat_lorebooks WHERE chat_id = ?', [id, chatId]);
+    const copies = new Map<string, string>();
     for (const t of turns) {
       const turnId = uuidv7();
+      copies.set(t.id, turnId);
       const messageIds = new Map<string, string>();
       for (const m of t.messages) messageIds.set(m.id, uuidv7());
-      await db.runAsync('INSERT INTO turns (id, chat_id, position, role, active_message_id, character_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      await db.runAsync('INSERT INTO turns (id, chat_id, position, role, active_message_id, character_id, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
         turnId,
         id,
         t.position,
         t.role,
         messageIds.get(t.activeMessageId ?? '') ?? null,
         t.characterId,
+        copies.get(t.replyTo ?? '') ?? null,
         t.createdAt,
       ]);
       for (const m of t.messages) {
@@ -331,13 +343,15 @@ export async function copyChat(db: Db, chatId: string, until?: string): Promise<
   return id;
 }
 
-/** Ids of chats whose name or shown messages contain `text`. */
+/** Ids of chats whose name, character or shown messages contain `text`. */
 export async function searchChats(db: Db, text: string): Promise<Set<string>> {
   const like = `%${text.trim().replace(/[\\%_]/g, '\\$&')}%`;
   const rows = await db.getAllAsync<{ id: string }>(
     `SELECT id FROM chats WHERE title LIKE ? ESCAPE '\\'
+     UNION SELECT cm.chat_id FROM chat_members cm JOIN characters c ON c.id = cm.character_id
+       WHERE cm.role = 'partner' AND c.name LIKE ? ESCAPE '\\'
      UNION SELECT t.chat_id FROM messages m JOIN turns t ON t.active_message_id = m.id WHERE m.content LIKE ? ESCAPE '\\'`,
-    [like, like],
+    [like, like, like],
   );
   return new Set(rows.map((r) => r.id));
 }
@@ -385,6 +399,7 @@ export async function loadTurns(db: Db, chatId: string): Promise<Turn[]> {
     role: t.role,
     characterId: t.character_id,
     activeMessageId: t.active_message_id,
+    replyTo: t.reply_to,
     createdAt: t.created_at,
     messages: byTurn.get(t.id) ?? [],
   }));
@@ -400,6 +415,7 @@ export async function addTurn(
   role: Role,
   content: string,
   status: MessageStatus = 'complete',
+  replyTo: string | null = null,
 ): Promise<Turn> {
   const t = now();
   const turnId = uuidv7();
@@ -418,11 +434,11 @@ export async function addTurn(
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       // After the last turn, and after what the summary covers: those turns may be deleted.
-      `INSERT INTO turns (id, chat_id, role, active_message_id, created_at, character_id, position)
-       VALUES (?, ?, ?, ?, ?, (SELECT character_id FROM chat_members WHERE chat_id = ? AND role = ?),
+      `INSERT INTO turns (id, chat_id, role, active_message_id, created_at, reply_to, character_id, position)
+       VALUES (?, ?, ?, ?, ?, (SELECT id FROM turns WHERE id = ? AND chat_id = ?), (SELECT character_id FROM chat_members WHERE chat_id = ? AND role = ?),
          1 + max(COALESCE((SELECT max(position) FROM turns WHERE chat_id = ?), 0),
                  COALESCE((SELECT summary_position FROM chats WHERE id = ?), 0)))`,
-      [turnId, chatId, role, message.id, t, chatId, role === 'user' ? 'user' : 'partner', chatId, chatId],
+      [turnId, chatId, role, message.id, t, replyTo, chatId, chatId, role === 'user' ? 'user' : 'partner', chatId, chatId],
     );
     await insertMessage(db, message);
     // Title a new chat after its first user message.
@@ -443,6 +459,7 @@ export async function addTurn(
     role,
     characterId: row?.character_id ?? null,
     activeMessageId: message.id,
+    replyTo: row?.reply_to ?? null,
     createdAt: t,
     messages: [message],
   };
@@ -522,6 +539,13 @@ export async function deleteMessage(db: Db, messageId: string): Promise<void> {
     } else {
       await db.runAsync('DELETE FROM turns WHERE id = ?', [msg.turn_id]);
     }
+  });
+}
+
+/** Delete turns with every version of their messages. */
+export async function deleteTurns(db: Db, ids: string[]): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    for (const id of ids) await db.runAsync('DELETE FROM turns WHERE id = ?', [id]);
   });
 }
 
@@ -774,8 +798,12 @@ export const PREF_APP_LOCK = 'app_lock';
 export const PREF_HIDE_IN_RECENTS = 'hide_in_recents';
 /** The chat last opened. */
 export const PREF_LAST_CHAT = 'last_chat_id';
-/** Set: the app opens on the chat list, not on the last chat. */
+/** Set: the app opens on the last chat, not on the chat list. */
 export const PREF_RESUME = 'resume_last_chat';
+/** JSON: how each list is sorted, where that isn't its default. */
+export const PREF_SORTS = 'list_sorts';
+/** The key other apps use for the model served by this phone. Like API keys, not in a backup. */
+export const PREF_SERVER_KEY = 'server_key';
 /** Set once the first-run guide was finished or skipped. */
 export const PREF_ONBOARDED = 'onboarded';
 

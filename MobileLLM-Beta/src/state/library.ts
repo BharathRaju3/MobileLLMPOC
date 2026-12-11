@@ -14,6 +14,7 @@ import * as rp from '@/db/roleplay';
 import type { ApiConfig } from '@/engine/types';
 import type { LorebookDraft } from '@/formats/cards';
 import { engine } from '@/state/engine';
+import { parseSorts, type ListName, type Sort, type Sorts } from '@/state/lists';
 import type {
   Character,
   CharacterKind,
@@ -58,12 +59,15 @@ interface LibraryState {
   resume: boolean;
   /** The first-run guide was finished or skipped. */
   onboarded: boolean;
+  /** How each list is sorted, where that isn't its default. */
+  sorts: Sorts;
   refresh: () => Promise<void>;
   setDefaultModel: (id: string | null) => Promise<void>;
-  deleteChat: (id: string) => Promise<void>;
+  deleteChats: (ids: string[]) => Promise<void>;
   /** Create (id null) or update a character; resolves to its id. */
   saveCharacter: (id: string | null, kind: CharacterKind, draft: CharacterDraft) => Promise<string>;
-  deleteCharacter: (id: string) => Promise<void>;
+  /** Built-in ones stay. */
+  deleteCharacters: (ids: string[]) => Promise<void>;
   setDefaultPersona: (id: string) => Promise<void>;
   setLastPartner: (id: string) => Promise<void>;
   setDefaultSettings: (settings: ChatSettings) => Promise<void>;
@@ -74,10 +78,11 @@ interface LibraryState {
   setLastChat: (id: string) => Promise<void>;
   setResume: (resume: boolean) => Promise<void>;
   finishOnboarding: () => Promise<void>;
+  setSort: (list: ListName, sort: Sort) => Promise<void>;
   saveText: (kind: TextKind, id: string | null, name: string, content: string) => Promise<string>;
-  deleteText: (kind: TextKind, id: string) => Promise<void>;
+  deleteTexts: (kind: TextKind, ids: string[]) => Promise<void>;
   saveLorebook: (id: string | null, book: LorebookDraft) => Promise<string>;
-  deleteLorebook: (id: string) => Promise<void>;
+  deleteLorebooks: (ids: string[]) => Promise<void>;
   /** Add (id null) or change a model behind an API. */
   saveApiModel: (id: string | null, name: string, api: ApiConfig) => Promise<string>;
   savePreset: (name: string, settings: ChatSettings) => Promise<void>;
@@ -115,6 +120,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   lastChatId: null,
   resume: false,
   onboarded: true,
+  sorts: {},
 
   refresh: async () => {
     const db = await getDb();
@@ -129,7 +135,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       repo.getDefaultSettings(db),
       repo.getPref(db, repo.PREF_CONTEXT),
     ]);
-    const [scenarios, systemPrompts, prompts, lorebooks, scenario, systemPrompt, summaries, onboarded, lastChat, resume] = await Promise.all([
+    const [scenarios, systemPrompts, prompts, lorebooks, scenario, systemPrompt, summaries, onboarded, lastChat, resume, sorts] = await Promise.all([
       rp.listTexts(db, 'scenarios'),
       rp.listTexts(db, 'system_prompts'),
       rp.listTexts(db, 'prompts'),
@@ -140,6 +146,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       repo.getPref(db, repo.PREF_ONBOARDED),
       repo.getPref(db, repo.PREF_LAST_CHAT),
       repo.getPref(db, repo.PREF_RESUME),
+      repo.getPref(db, repo.PREF_SORTS),
     ]);
     const contextChoice = parseContextChoice(context);
     engine.setContextTokens(contextSize(contextChoice));
@@ -169,6 +176,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       resume: resume === '1',
       // Someone who already has chats or models doesn't need the guide.
       onboarded: onboarded !== null || chats.length > 0 || models.length > 0,
+      sorts: parseSorts(sorts),
     });
   },
 
@@ -177,8 +185,8 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     set({ defaultModelId: id });
   },
 
-  deleteChat: async (id) => {
-    await repo.deleteChat(await getDb(), id);
+  deleteChats: async (ids) => {
+    await repo.deleteChats(await getDb(), ids);
     await get().refresh();
   },
 
@@ -196,12 +204,18 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     return savedId!;
   },
 
-  deleteCharacter: async (id) => {
+  deleteCharacters: async (ids) => {
     const db = await getDb();
-    const c = await repo.getCharacter(db, id);
-    await repo.deleteCharacter(db, id);
-    if (c && !c.builtin) await deleteAvatar(c.avatarUri);
-    await get().refresh();
+    try {
+      for (const id of ids) {
+        const c = await repo.getCharacter(db, id);
+        if (!c || c.builtin) continue;
+        await repo.deleteCharacter(db, id);
+        await deleteAvatar(c.avatarUri);
+      }
+    } finally {
+      await get().refresh(); // also shows how far it got
+    }
   },
 
   setDefaultPersona: async (id) => {
@@ -259,15 +273,25 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     await repo.setPref(await getDb(), repo.PREF_ONBOARDED, '1');
   },
 
+  setSort: async (list, sort) => {
+    const sorts = { ...get().sorts, [list]: sort };
+    set({ sorts });
+    await repo.setPref(await getDb(), repo.PREF_SORTS, JSON.stringify(sorts));
+  },
+
   saveText: async (kind, id, name, content) => {
     const saved = await rp.saveText(await getDb(), kind, id, name, content);
     await get().refresh();
     return saved;
   },
 
-  deleteText: async (kind, id) => {
-    await rp.deleteText(await getDb(), kind, id);
-    await get().refresh();
+  deleteTexts: async (kind, ids) => {
+    const db = await getDb();
+    try {
+      for (const id of ids) await rp.deleteText(db, kind, id);
+    } finally {
+      await get().refresh();
+    }
   },
 
   saveLorebook: async (id, book) => {
@@ -276,9 +300,13 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     return saved;
   },
 
-  deleteLorebook: async (id) => {
-    await rp.deleteLorebook(await getDb(), id);
-    await get().refresh();
+  deleteLorebooks: async (ids) => {
+    const db = await getDb();
+    try {
+      for (const id of ids) await rp.deleteLorebook(db, id);
+    } finally {
+      await get().refresh();
+    }
   },
 
   saveApiModel: async (id, name, api) => {

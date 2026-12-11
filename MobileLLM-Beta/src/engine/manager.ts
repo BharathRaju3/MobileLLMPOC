@@ -3,7 +3,7 @@
  * time) and knows which conversation the engine currently holds, so switching
  * chats, regenerating or stopping re-seeds the context only when needed.
  */
-import type { ApiConfig, ChatMessage, ConversationSetup, GenerationResult, LLMEngine, LoadResult } from './types';
+import { EngineError, type ApiConfig, type ChatMessage, type ConversationSetup, type GenerationResult, type LLMEngine, type LoadResult } from './types';
 
 export interface LoadableModel {
   id: string;
@@ -67,6 +67,8 @@ export class EngineManager {
   constructor(
     private readonly engine: LLMEngine,
     private readonly onChange: (s: EngineState) => void = () => {},
+    /** Whether anyone is looking. Android stops JavaScript's timers when not, so nothing may wait for one. */
+    private readonly isVisible: () => boolean = () => true,
   ) {}
 
   getState(): EngineState {
@@ -154,6 +156,9 @@ export class EngineManager {
     const task = this.exclusive(async () => {
       if (signal?.aborted) return aborted(); // while it waited in the queue
       if (!this.engine.isLoaded()) throw new Error('No model is loaded. Load one from the Models tab.');
+      if (setup?.modelId && setup.modelId !== this.state.loadedModelId) {
+        throw new EngineError('Another model was loaded in the meantime. Load this one again and retry.', 'MODEL_CHANGED');
+      }
       if (!this.held || this.held.key !== key || !sameTranscript(this.held.transcript, history)) {
         this.engine.setContext(history, setup);
       }
@@ -162,9 +167,11 @@ export class EngineManager {
       let active = true;
       const onAbort = () => {
         this.set({ stopping: true });
-        setTimeout(() => {
+        const stop = () => {
           if (active) this.stop();
-        }, CANCEL_DELAY_MS);
+        };
+        if (this.isVisible()) setTimeout(stop, CANCEL_DELAY_MS);
+        else void Promise.resolve().then(stop);
       };
       signal?.addEventListener('abort', onAbort);
       try {

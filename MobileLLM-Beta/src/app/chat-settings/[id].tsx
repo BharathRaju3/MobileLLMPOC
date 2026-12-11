@@ -10,7 +10,7 @@ import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import BranchOrigin from '@/components/BranchOrigin';
 import CharacterPicker from '@/components/CharacterPicker';
-import { chatChanged, confirmDeleteChat, duplicateChat, explain, MAX_TITLE, renameChat, saveChatAsText } from '@/components/ChatMenu';
+import { chatChanged, confirmDeleteChat, duplicateChat, explain, RenameSheet, saveChat } from '@/components/ChatMenu';
 import ChatSettingsEditor from '@/components/ChatSettingsEditor';
 import KeyboardAvoider from '@/components/KeyboardAvoider';
 import ModelPicker, { modelDetails } from '@/components/ModelPicker';
@@ -244,21 +244,14 @@ export default function ChatSettingsScreen() {
         <SectionTitle text="This chat" />
         <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
           <LinkRow icon="copy-outline" title="Duplicate" onPress={() => duplicateChat(chat)} />
-          <LinkRow divider icon="share-outline" title="Export as text" onPress={() => saveChatAsText(chat)} />
+          <LinkRow divider icon="share-outline" title="Export as text" onPress={() => saveChat(chat, 'text')} />
+          <LinkRow divider icon="document-outline" title="Export as PDF" onPress={() => saveChat(chat, 'pdf')} />
           <LinkRow divider icon="refresh-outline" title="Delete all messages" danger disabled={busy} onPress={confirmClear} />
           <LinkRow divider icon="trash-outline" title="Delete chat" danger onPress={() => confirmDeleteChat(chat, () => router.dismissAll())} />
         </View>
       </ScrollView>
 
-      {editing === 'name' && (
-        <TextSheet
-          title="Rename chat"
-          initial={chat.title}
-          maxLength={MAX_TITLE}
-          onSave={(title) => void renameChat(chat, title).catch(explain("Couldn't rename the chat"))}
-          onClose={() => setEditing(null)}
-        />
-      )}
+      {editing === 'name' && <RenameSheet chat={chat} onClose={() => setEditing(null)} />}
       {editing === 'summary' && (
         <TextSheet
           title="What happened so far"

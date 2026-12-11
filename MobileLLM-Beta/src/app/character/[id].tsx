@@ -14,6 +14,7 @@ import { exportCharacter, MAX_DEFINITION, MAX_NAME } from '@/characters/transfer
 import Avatar from '@/components/Avatar';
 import { explain } from '@/components/ChatMenu';
 import KeyboardAvoider from '@/components/KeyboardAvoider';
+import MadeBy from '@/components/MadeBy';
 import { LorebookChecklist, TextPicker } from '@/components/RoleplayPickers';
 import { ThemedText } from '@/components/themed-text';
 import { Banner, Button, Field, Hint, SectionTitle } from '@/components/ui';
@@ -21,7 +22,7 @@ import { estimateTokens } from '@/chat/memory';
 import { Spacing } from '@/constants/theme';
 import { getDb } from '@/db';
 import * as rp from '@/db/roleplay';
-import { reminderOf, withReminder } from '@/formats/cards';
+import { creatorOf, reminderOf, withCreator, withReminder } from '@/formats/cards';
 import { useDiscardGuard } from '@/hooks/use-discard-guard';
 import { useTheme } from '@/hooks/use-theme';
 import { received } from '@/state/handoff';
@@ -61,7 +62,7 @@ export default function CharacterScreen() {
   const existing = useLibrary((s) => s.characters.find((c) => c.id === params.id));
   const kind: CharacterKind = existing?.kind ?? (params.kind === 'user' ? 'user' : 'assistant');
   const copy = COPY[kind];
-  const { saveCharacter, deleteCharacter } = useLibrary.getState();
+  const { saveCharacter, deleteCharacters } = useLibrary.getState();
 
   const [initial] = useState({
     name: existing?.name ?? '',
@@ -70,6 +71,7 @@ export default function CharacterScreen() {
     scenario: existing?.scenario ?? '',
     examples: existing?.examples ?? '',
     reminder: reminderOf(existing?.cardJson ?? null),
+    ...creatorOf(existing?.cardJson ?? null),
     avatarUri: existing?.avatarUri ?? null,
     systemPromptId: existing?.systemPromptId ?? null,
   });
@@ -124,8 +126,8 @@ export default function CharacterScreen() {
     if (!draft.name.trim()) return Alert.alert('It needs a name', `Fill in "${copy.nameLabel}" to save.`);
     setSaving(true);
     try {
-      const { reminder, ...fields } = draft;
-      const cardJson = withReminder(existing?.cardJson ?? null, reminder);
+      const { reminder, author, info, ...fields } = draft;
+      const cardJson = withCreator(withReminder(existing?.cardJson ?? null, reminder), author, info);
       const id = await saveCharacter(existing?.id ?? null, kind, { ...fields, cardJson });
       saved.current = draft.avatarUri;
       if (booksChanged && books) await rp.linkLorebooks(await getDb(), 'character', id, books);
@@ -152,7 +154,7 @@ export default function CharacterScreen() {
           onPress: () => {
             leaving();
             router.back();
-            void deleteCharacter(existing.id).catch(explain("Couldn't delete it"));
+            void deleteCharacters([existing.id]).catch(explain("Couldn't delete it"));
           },
         },
       ],
@@ -263,6 +265,8 @@ export default function CharacterScreen() {
             )}
           </>
         )}
+
+        {kind === 'assistant' && <MadeBy author={draft.author} info={draft.info} onChange={set} />}
 
         <Button title="Save" icon="checkmark" onPress={() => void save()} loading={saving} style={styles.save} />
 

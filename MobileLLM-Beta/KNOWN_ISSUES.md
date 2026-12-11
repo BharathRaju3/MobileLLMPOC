@@ -24,6 +24,16 @@ that test:
   app never leaves out what the model wrote.
 - Opening on the last chat is now off until it is turned on in Settings.
 
+The newest features have never run on a phone. Look at these first, because tests can't show them:
+
+- HTML messages and creator notes: their height, scrolling past them, tapping links and pictures.
+- Swiping a message to reply, next to scrolling and selecting text.
+- Moving and resizing the floating picture, and how the chat's title bar fits.
+- Jumping to an old message from a quote or a search result in a long chat.
+- Saving a PDF and a ZIP, and importing that ZIP.
+- Share a model: from another app on the phone, over Wi-Fi, and with the screen off.
+- The upgrade to database version 7, with real chats.
+
 Three fixes for things seen in that test also still need a look on the phone:
 
 - A gap stayed under the message box after the keyboard closed.
@@ -52,6 +62,22 @@ fit. That estimate is rough. 16K works on a POCO F7; 32K is untested.
 LM Studio and Ollama don't offer https, so the app allows http. It does so only
 for private addresses (`normalizeBaseUrl` in `src/engine/api.ts`); anything on
 the internet must use https. Someone on the same network could read those chats.
+
+## Sharing a model with other apps
+
+- Over Wi-Fi nothing is encrypted, so someone on that network could read the requests and the key.
+  The app says so before it is allowed. On the phone itself nothing leaves it.
+- One request is answered at a time, and they wait for a chat's reply (and the other way round).
+- With the screen off, Android may slow it down or stop it. Closing the app ends it, and it doesn't
+  start again by itself.
+
+## Pictures chosen before this build look blurry when enlarged
+
+They were saved at 256 px, new ones at 640 px. Choose the picture again to get the sharper one.
+
+## Exported chats can't be imported
+
+Text and PDF are for reading. To move chats to another phone, use Backup and restore.
 
 ## Setting the phone's clock back
 
@@ -86,6 +112,5 @@ is tried again, and the glitch never leads to that offer.
 
 Kept for export, but not used.
 
-- HTML and creator notes: planned for the next phase, in a locked-down viewer where
-  scripts never run and pictures from the internet stay off until tapped.
+- Scripts in HTML never run, so cards that need them (buttons, games) only show their text and styling.
 - Regular expressions as keywords, nicknames and lorebook decorators (V3).

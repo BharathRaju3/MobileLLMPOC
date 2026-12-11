@@ -63,7 +63,7 @@ export default function TextScreen() {
   const copy = TEXT_COPY[kind];
   const existing = useLibrary((s) => s.texts[kind].find((t) => t.id === params.id));
   const defaultModelId = useLibrary((s) => s.defaultModelId);
-  const { saveText, deleteText } = useLibrary.getState();
+  const { saveText, deleteTexts } = useLibrary.getState();
   const [initial] = useState(() => {
     const [newName = '', newContent = ''] = received(params.from);
     return { name: existing?.name ?? newName, content: existing?.content ?? newContent };
@@ -112,7 +112,7 @@ export default function TextScreen() {
         onPress: () => {
           leaving();
           router.back();
-          void deleteText(kind, existing.id).catch(explain("Couldn't delete it"));
+          void deleteTexts(kind, [existing.id]).catch(explain("Couldn't delete it"));
         },
       },
     ]);

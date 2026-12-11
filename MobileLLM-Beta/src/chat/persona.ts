@@ -15,7 +15,7 @@
  */
 import type { Character, ChatMembers } from '@/types/ChatTypes';
 
-const BUILTIN_USER_NAME = 'You';
+export const BUILTIN_USER_NAME = 'You';
 
 export const PARTS = ['character', 'scenario', 'lorebook', 'persona', 'summary', 'pinned', 'instructions'] as const;
 export type Part = (typeof PARTS)[number];

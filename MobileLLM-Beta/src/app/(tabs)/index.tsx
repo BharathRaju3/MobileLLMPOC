@@ -10,24 +10,30 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, SectionList, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, SectionList, StyleSheet, View } from 'react-native';
 
+import { exportChats, type ChatFormat } from '@/characters/transfer';
 import Avatar from '@/components/Avatar';
 import CharacterPicker from '@/components/CharacterPicker';
 import ChatBox from '@/components/ChatBox';
 import ChatMenu, { explain } from '@/components/ChatMenu';
+import { confirmDeleteMany, ListTools, NothingFound, SelectionBar, Tick, WithToTop } from '@/components/Lists';
 import ModelPicker from '@/components/ModelPicker';
 import { TextPicker } from '@/components/RoleplayPickers';
 import { ThemedText } from '@/components/themed-text';
-import { Hint, IconButton, ScreenHeader, SearchBox } from '@/components/ui';
-import { plainText } from '@/chat/markup';
+import { Hint, IconButton, ScreenHeader } from '@/components/ui';
+import { excerpt } from '@/chat/generate';
 import { BottomTabInset, Spacing } from '@/constants/theme';
 import { getDb } from '@/db';
 import * as repo from '@/db/repo';
+import { withoutTags } from '@/formats/html';
+import { useList } from '@/hooks/use-list';
+import { useSelection, type Selection } from '@/hooks/use-selection';
 import { useTheme } from '@/hooks/use-theme';
 import { useChat } from '@/state/chat';
 import { useEngine } from '@/state/engine';
 import { characterOf, useLibrary } from '@/state/library';
+import { chatFilters } from '@/state/lists';
 import type { ChatListItem } from '@/types/ChatTypes';
 
 function when(ts: number): string {
@@ -39,43 +45,57 @@ function when(ts: number): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-/** The first lines of a message, without the marks of its formatting. */
-const preview = (message: string | null) => plainText((message ?? '').slice(0, 300)).trim();
+/** The first lines of a message, without the marks of its formatting. A page of HTML can begin with a lot of styles. */
+const preview = (message: string | null) => excerpt(withoutTags((message ?? '').slice(0, 4000)), 160);
 
-function ChatTile({ chat, modelName }: { chat: ChatListItem; modelName: string | null }) {
+/** Who the chat is with, then its name if it was given one, or else what was said last. */
+function ChatTile({ chat, modelName, selection }: { chat: ChatListItem; modelName: string | null; selection: Selection }) {
   const theme = useTheme();
   const partner = useLibrary((s) => characterOf(s.characters, chat.partnerId, 'assistant'));
   const last = useLibrary((s) => s.lastChatId === chat.id);
   const [menu, setMenu] = useState(false);
+  const picked = selection.has(chat.id);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Open chat ${chat.title}`}
-      onPress={() => router.push({ pathname: '/chat/[id]', params: { id: chat.id } })}
-      onLongPress={() => setMenu(true)}
-      style={({ pressed }) => [styles.tile, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement }]}>
+      accessibilityLabel={`${selection.active ? 'Select' : 'Open'} chat ${chat.title}`}
+      accessibilityState={{ selected: picked }}
+      onPress={() => (selection.active ? selection.toggle(chat.id) : router.push({ pathname: '/chat/[id]', params: { id: chat.id } }))}
+      onLongPress={() => selection.toggle(chat.id)}
+      style={({ pressed }) => [styles.tile, { backgroundColor: pressed || picked ? theme.backgroundSelected : theme.backgroundElement }]}>
+      {selection.active && (
+        <View style={styles.tick}>
+          <Tick on={picked} />
+        </View>
+      )}
       {partner && <Avatar name={partner.name} uri={partner.avatarUri} size={44} />}
       <View style={styles.tileBody}>
         <View style={styles.tileTop}>
           {chat.pinned && <Ionicons name="pin" size={14} color={theme.accent} accessibilityLabel="Pinned" />}
           {chat.parentId && <Ionicons name="git-branch-outline" size={14} color={theme.textSecondary} accessibilityLabel="Branch of another chat" />}
           <ThemedText type="smallBold" numberOfLines={1} style={{ flex: 1 }}>
-            {chat.title}
+            {partner?.name}
           </ThemedText>
           <ThemedText type="small" style={{ color: theme.textSecondary }}>
             {when(chat.updatedAt)}
           </ThemedText>
         </View>
-        <ThemedText type="small" numberOfLines={2} style={{ color: theme.textSecondary }}>
-          {preview(chat.lastMessage) || 'No messages yet'}
-        </ThemedText>
+        {chat.named ? (
+          <ThemedText type="small" numberOfLines={2}>
+            {chat.title}
+          </ThemedText>
+        ) : (
+          <ThemedText type="small" numberOfLines={2} style={{ color: theme.textSecondary }}>
+            {preview(chat.lastMessage) || 'No messages yet'}
+          </ThemedText>
+        )}
         <ThemedText type="small" style={{ color: modelName ? theme.textSecondary : theme.warning, fontSize: 12 }}>
           {last && <ThemedText style={{ color: theme.accent, fontSize: 12 }}>Last opened · </ThemedText>}
           {modelName ?? 'Model removed'}
         </ThemedText>
       </View>
-      <IconButton icon="ellipsis-vertical" label={`Options for ${chat.title}`} onPress={() => setMenu(true)} />
+      {!selection.active && <IconButton icon="ellipsis-vertical" label={`Options for ${chat.title}`} onPress={() => setMenu(true)} />}
       {menu && <ChatMenu chat={chat} onClose={() => setMenu(false)} />}
     </Pressable>
   );
@@ -137,12 +157,53 @@ function ChatList() {
   const scenarioId = useLibrary((s) => s.scenarioId);
   const setScenario = useLibrary((s) => s.setScenario);
   const ownScenario = useLibrary((s) => !!characterOf(s.characters, partnerId, 'assistant')?.scenario);
+  const characters = useLibrary((s) => s.characters);
   const [search, setSearch] = useState('');
-  const shown = useFoundChats(search);
+  const modelName = (id: string | null) => models.find((m) => m.id === id)?.name ?? null;
+  const { shown, tools } = useList(
+    'chats',
+    useFoundChats(search),
+    (c) => ({ ...c, name: c.title, usedAt: c.updatedAt, character: characterOf(characters, c.partnerId, 'assistant')?.name }),
+    undefined,
+    chatFilters(chats, characters, modelName),
+  );
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const pinned = shown.filter((c) => c.pinned);
   // A search looks inside a closed section too.
-  const showPinned = pinnedOpen || !!search.trim();
+  const showPinned = pinnedOpen || !!search.trim() || tools.filter !== null;
+  const others = shown.filter((c) => !c.pinned);
+  const selection = useSelection([...(showPinned ? pinned : []), ...others].map((c) => c.id));
+  const [working, setWorking] = useState(false);
+
+  const onDelete = () =>
+    confirmDeleteMany(selection.ids.length, 'chat', 'chats', 'All their messages go.', async () => {
+      selection.ids.forEach(useChat.getState().abort);
+      await useLibrary.getState().deleteChats(selection.ids);
+      selection.clear();
+    });
+  const onExport = () => {
+    const picked = shown.filter((c) => selection.has(c.id));
+    const save = (format: ChatFormat) => {
+      setWorking(true);
+      void exportChats(picked, format)
+        .then((saved) => {
+          if (!saved) return;
+          selection.clear();
+          Alert.alert(picked.length > 1 ? 'Chats exported' : 'Chat exported', picked.length > 1 ? 'They are in one ZIP file.' : undefined);
+        })
+        .catch(explain("Couldn't export them"))
+        .finally(() => setWorking(false));
+    };
+    Alert.alert(
+      `Export ${picked.length === 1 ? 'this chat' : `${picked.length} chats`}?`,
+      `They are for reading: the app can't import them again. For that, make a backup in Settings. The ${picked.length === 1 ? 'file is' : 'files are'} not encrypted.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'As text', onPress: () => save('text') },
+        { text: 'As PDF', onPress: () => save('pdf') },
+      ],
+    );
+  };
 
   const start = async (text: string) => {
     if (!defaultModelId) return;
@@ -164,7 +225,7 @@ function ChatList() {
             !defaultModelId
               ? 'Get a model in the Models tab to start chatting.'
               : generating
-                ? 'Another chat is still writing a reply.'
+                ? 'The model is busy with another chat or app.'
                 : null
           }
           placeholder="Start a new chat…"
@@ -189,14 +250,10 @@ function ChatList() {
             Or continue…
           </ThemedText>
           <View style={styles.search}>
-            <SearchBox value={search} onChange={setSearch} label="Search your chats" />
+            <ListTools {...tools} search={search} onSearch={setSearch} label="Search your chats" />
           </View>
-          {!!search.trim() && shown.length === 0 && (
-            <View style={styles.nothing}>
-              <Hint text="No chat mentions that." />
-            </View>
-          )}
-          {!search.trim() && pinned.length === 0 && (
+          {shown.length === 0 && <NothingFound what="chat" />}
+          {!search.trim() && !tools.filter && pinned.length === 0 && (
             <View style={styles.nothing}>
               <Hint text="Pin a chat from its ⋮ menu to keep it at the top." />
             </View>
@@ -221,27 +278,34 @@ function ChatList() {
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
-      <ScreenHeader
-        title="My Chats"
-        right={<IconButton icon="settings-outline" label="Settings" size={24} onPress={() => router.push('/settings')} />}
-      />
-      <SectionList
-        sections={[
-          { key: 'pinned', data: showPinned ? pinned : [] },
-          { key: 'others', data: shown.filter((c) => !c.pinned) },
-        ]}
-        renderSectionHeader={({ section }) =>
-          section.key === 'others' && pinned.length > 0 && section.data.length > 0 ? <View style={styles.gap} /> : null
-        }
-        stickySectionHeadersEnabled={false}
-        keyExtractor={(c) => c.id}
-        ListHeaderComponent={header}
-        renderItem={({ item }) => (
-          <ChatTile chat={item} modelName={models.find((m) => m.id === item.modelId)?.name ?? null} />
+      {selection.active ? (
+        <SelectionBar selection={selection} onDelete={onDelete} onExport={onExport} working={working} insetTop />
+      ) : (
+        <ScreenHeader
+          title="My Chats"
+          right={<IconButton icon="settings-outline" label="Settings" size={24} onPress={() => router.push('/settings')} />}
+        />
+      )}
+      <WithToTop bottom={BottomTabInset + Spacing.three}>
+        {(list) => (
+          <SectionList
+            {...list}
+            sections={[
+              { key: 'pinned', data: showPinned ? pinned : [] },
+              { key: 'others', data: others },
+            ]}
+            renderSectionHeader={({ section }) =>
+              section.key === 'others' && pinned.length > 0 && section.data.length > 0 ? <View style={styles.gap} /> : null
+            }
+            stickySectionHeadersEnabled={false}
+            keyExtractor={(c) => c.id}
+            ListHeaderComponent={header}
+            renderItem={({ item }) => <ChatTile chat={item} modelName={modelName(item.modelId)} selection={selection} />}
+            contentContainerStyle={{ paddingBottom: BottomTabInset + Spacing.three }}
+            keyboardShouldPersistTaps="handled"
+          />
         )}
-        contentContainerStyle={{ paddingBottom: BottomTabInset + Spacing.three }}
-        keyboardShouldPersistTaps="handled"
-      />
+      </WithToTop>
     </View>
   );
 }
@@ -264,6 +328,7 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   tileBody: { flex: 1, gap: 2, marginLeft: Spacing.three },
+  tick: { marginRight: Spacing.two },
   pickers: { flexDirection: 'row', gap: 6, flexShrink: 1, flexWrap: 'wrap' },
   tileTop: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });
