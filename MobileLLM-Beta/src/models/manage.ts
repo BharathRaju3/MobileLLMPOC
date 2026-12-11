@@ -184,6 +184,7 @@ export async function reconcileModels(catalog: CatalogModel[]): Promise<void> {
     }
   }
   for (const i of installed) {
+    if (i.api) continue; // no file to check
     let size: number;
     try {
       size = ModelRegistry.getFileSizeBytes(i.filePath);
@@ -198,7 +199,9 @@ export async function reconcileModels(catalog: CatalogModel[]): Promise<void> {
 
 export async function deleteModel(model: InstalledModel, catalogUrl?: string): Promise<void> {
   if (engine.getState().loadedModelId === model.id) await engine.unload();
-  if (model.source === 'catalog' && catalogUrl) {
+  if (model.api) {
+    // Only an address: nothing on the phone to delete.
+  } else if (model.source === 'catalog' && catalogUrl) {
     ModelRegistry.deleteFile(catalogUrl);
   } else {
     await deleteAsync(toUri(model.filePath), { idempotent: true });

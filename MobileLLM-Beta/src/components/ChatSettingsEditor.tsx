@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Button } from '@/components/ui';
+import { Button, Segmented } from '@/components/ui';
 import { LIMITS, matchingPreset, type ChatSettings, type Preset, type ResponseLength } from '@/chat/settings';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -129,23 +129,7 @@ export default function ChatSettingsEditor({
       <ThemedText type="smallBold" style={[styles.section, { color: theme.textSecondary }]}>
         Reply length
       </ThemedText>
-      <View style={[styles.segment, { borderColor: theme.border }]}>
-        {LENGTHS.map((l) => {
-          const selected = draft.length === l.value;
-          return (
-            <Pressable
-              key={l.value}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              onPress={() => commit({ length: l.value })}
-              style={[styles.segmentItem, selected && { backgroundColor: theme.backgroundSelected }]}>
-              <ThemedText type="small" style={{ color: selected ? theme.text : theme.textSecondary }}>
-                {l.label}
-              </ThemedText>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Segmented options={LENGTHS} value={draft.length} onChange={(length) => commit({ length })} />
 
       <Dial
         label="Creativity (temperature)"
@@ -191,8 +175,8 @@ export default function ChatSettingsEditor({
           />
           <Button
             title="Save"
-            disabled={!naming.trim()}
             onPress={() => {
+              if (!naming.trim()) return Alert.alert('It needs a name', 'Name the preset to save it.');
               onSavePreset(naming, draft);
               setNaming(null);
             }}
@@ -209,8 +193,6 @@ const styles = StyleSheet.create({
   section: { marginTop: Spacing.two },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   chip: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, minHeight: 36, justifyContent: 'center' },
-  segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 18, overflow: 'hidden' },
-  segmentItem: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   dial: { marginTop: Spacing.three, gap: 2 },
   dialTop: { flexDirection: 'row', justifyContent: 'space-between' },
   slider: { height: 40, marginHorizontal: -Spacing.two },

@@ -26,7 +26,7 @@ right place. Where a name differs, the code's name is the one in use.
 | (chat preferences) | `chats.settings_json` | NULL: the chat follows the app defaults |
 | (chat theme, PRD B30) | `chats.accent` | NULL: the chat follows the app theme |
 | `chatIcon` | not built | The chat shows the partner character's picture instead |
-| `parentChat` | not built | |
+| `parentChat` | `chats.parent_id` | Set when a chat is branched; NULL for a plain copy |
 
 ### turn and message
 
@@ -36,7 +36,7 @@ right place. Where a name differs, the code's name is the one in use.
 | `turnType` | `turns.role` | `user` or `assistant` |
 | Partner & User per turn | `turns.character_id` | Who wrote the turn; earlier turns keep their author after a switch |
 | `activeMsg` | `turns.active_message_id` | The variant shown when a reply was regenerated |
-| `parentTurn` | not stored | A chat is one line of turns; ids are time-ordered (UUIDv7), so order comes from the id |
+| `parentTurn` | not stored | A chat is one line of turns, in the order of `turns.position` |
 | `replyToMsg` | not stored | |
 
 ### llms
@@ -62,6 +62,13 @@ preference doesn't need a schema change.
 | (default persona) | `default_persona_id` |
 | (last character picked on the home screen) | `last_partner_id` |
 | (chat memory size, PRD B69) | `context_tokens` (unset: Auto) |
+| (scenario last picked) | `last_scenario_id` |
+| (the app's system prompt, PRD B58) | `system_prompt_id` (unset: the built-in Default) |
+| (chat summaries, PRD B68) | `summaries` (`auto` or `off`; unset: ask) |
+| (chat last opened, PRD 35) | `last_chat_id`; `start_on_list` is set when the app should open on the chat list |
+| (app lock, NFR) | `app_lock` (seconds away before it locks; unset: off) |
+| (hide chats in recent apps) | `hide_in_recents` |
+| (first-run guide finished, PRD B14) | `onboarded` |
 
 ## Screens and labels (SiteMap, PRD → app)
 

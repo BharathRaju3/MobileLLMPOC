@@ -11,7 +11,7 @@ import { deleteAsync, moveAsync } from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { defaultDatabaseDirectory, openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
-import { DB_NAME, type Db } from './db';
+import { DB_NAME, isLostStatement, reliable, retryLost, type Db } from './db';
 import { migrate } from './schema';
 
 const KEY_NAME = 'mobilellm_db_key_v1';
@@ -55,9 +55,11 @@ async function databaseKey(): Promise<string> {
 /** True if the connection can read the schema (right key, or plaintext with no key). */
 async function readable(db: SQLiteDatabase): Promise<boolean> {
   try {
-    await db.getFirstAsync('SELECT count(*) FROM sqlite_master');
+    await retryLost(() => db.getFirstAsync('SELECT count(*) FROM sqlite_master'));
     return true;
-  } catch {
+  } catch (e) {
+    // Not a wrong key: "locked" would offer to erase chats that are fine.
+    if (isLostStatement(e)) throw e;
     return false;
   }
 }
@@ -125,12 +127,46 @@ export function getDb(): Promise<Db> {
   if (!opening) {
     opening = (async () => {
       native = await openEncrypted();
-      await migrate(native);
-      return native;
+      const db = reliable(native);
+      await migrate(db);
+      return db;
     })();
     opening.catch(() => (opening = null));
   }
   return opening;
+}
+
+const BACKUP_NAME = 'backup.db';
+/** Where a backup is written, and where one to be restored must be put. */
+export const backupFile = () => ({ uri: fileUri(BACKUP_NAME), path: `${dir()}/${BACKUP_NAME}`, remove: () => removeFiles(BACKUP_NAME) });
+
+/**
+ * Open the backup file with the user's password (a new file gets it). `prepare`
+ * sees only the backup; `task` runs with the phone's database attached as `phone`.
+ * Null when the password is wrong or the file is something else: they look the same.
+ */
+export async function withBackup<P, T>(
+  password: string,
+  prepare: (db: Db) => Promise<P>,
+  task: (db: Db, prepared: P) => Promise<T>,
+): Promise<T | null> {
+  await getDb(); // up to date, and its key exists
+  const backup = await openDatabaseAsync(BACKUP_NAME);
+  try {
+    // The same password typed on another keyboard can be other characters.
+    await backup.execAsync(`PRAGMA key = ${sqlString(password.normalize('NFKC'))};`);
+    if (!(await readable(backup))) return null;
+    // The file can come from anyone: nothing in it may run. And wait for the app's own writes.
+    await backup.execAsync('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 10000;');
+    const db = reliable(backup);
+    const prepared = await prepare(db);
+    await backup.execAsync(
+      `ATTACH DATABASE ${sqlString(`${dir()}/${DB_NAME}`)} AS phone KEY ${keyLiteral(await databaseKey())};`,
+    );
+    return await task(db, prepared);
+  } finally {
+    await backup.closeAsync();
+  }
 }
 
 /**

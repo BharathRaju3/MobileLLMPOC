@@ -5,14 +5,16 @@
  *   chat *──1 model                  (llmUsed)
  *   chat *──* character              (charRoleInChat: one partner, one user persona)
  *   turn *──1 character              (Partner & User: who wrote the turn)
+ *   chat *──1 scenario, *──* lorebook; character *──1 system prompt, *──* lorebook
  *   preferences: key/value           (preferred LLM, default persona, …)
  *
  * A turn keeps its role too: the model needs user/assistant, whoever plays them.
  *
- * IDs are UUIDv7: they sort by creation time, so ORDER BY id is chronological.
+ * IDs are UUIDv7: they sort by the phone's clock at creation. Turns have a
+ * position as well, because a clock can be set back.
  */
 import type { ChatSettings } from '@/chat/settings';
-import type { GenerationStats, Role } from '@/engine/types';
+import type { ApiConfig, GenerationStats, Role } from '@/engine/types';
 
 export type { Role };
 
@@ -25,6 +27,10 @@ export interface Message {
   status: MessageStatus;
   error: string | null;
   stats: GenerationStats | null;
+  /** The model that wrote it (the last one, if another carried on); null for the user's and for greetings. */
+  modelName: string | null;
+  /** Kept in front of the model for good, however long the chat gets. */
+  pinned: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -32,6 +38,8 @@ export interface Message {
 export interface Turn {
   id: string;
   chatId: string;
+  /** Its place in the chat. Rises from turn to turn; deleted turns leave gaps. */
+  position: number;
   role: Role;
   /** Who wrote it; null if that character was deleted (show the built-in one). */
   characterId: string | null;
@@ -51,6 +59,16 @@ export interface Chat {
   settings: ChatSettings | null;
   /** The chat's own accent colour (an ACCENTS id), or null to follow the app theme. */
   accent: string | null;
+  /** The scene; null uses the character's own. */
+  scenarioId: string | null;
+  /** What happened so far, written by the model or the user. */
+  summary: string | null;
+  /** The summary stands in for every turn up to this position; null: the model still reads every turn. */
+  summaryUntil: number | null;
+  /** The chat this one was branched from, unless that was deleted. */
+  parentId: string | null;
+  /** Shown at the top of the chat list. */
+  pinned: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -72,6 +90,16 @@ export interface Character {
   definition: string;
   /** file:// URI of the square picture in app storage, or null for initials. */
   avatarUri: string | null;
+  /** Its opening message in a new chat; empty: the user starts. */
+  greeting: string;
+  /** The scene for chats that don't pick another. */
+  scenario: string;
+  /** Example dialogue that shows how it talks. */
+  examples: string;
+  /** Null: the app's system prompt. */
+  systemPromptId: string | null;
+  /** The card it was imported from, or null. */
+  cardJson: string | null;
   /** The two built-ins (Assistant, You) can be edited but not deleted. */
   builtin: boolean;
   createdAt: number;
@@ -86,7 +114,35 @@ export interface ChatMembers {
   user: Character;
 }
 
-export type ModelSource = 'catalog' | 'imported';
+/** A named piece of text: a scenario, a system prompt or a saved prompt. */
+export interface TextItem {
+  id: string;
+  name: string;
+  content: string;
+  builtin: boolean;
+}
+export type TextKind = 'scenarios' | 'system_prompts' | 'prompts';
+
+export interface Lorebook {
+  id: string;
+  name: string;
+  entryCount: number;
+}
+
+export interface LoreEntry {
+  id: string;
+  name: string;
+  /** Words that bring the entry up when they appear in the chat. */
+  keys: string[];
+  content: string;
+  enabled: boolean;
+  /** In every reply, whatever the chat is about. */
+  always: boolean;
+  /** Imported fields this app doesn't use, kept for export (src/formats/cards.ts). */
+  extraJson?: string | null;
+}
+
+export type ModelSource = 'catalog' | 'imported' | 'api';
 
 export interface InstalledModel {
   id: string;
@@ -97,6 +153,8 @@ export interface InstalledModel {
   /** Absolute path (no file:// prefix). */
   filePath: string;
   sizeBytes: number;
+  /** Set for a model behind an API: the chat is sent there. */
+  api: ApiConfig | null;
   createdAt: number;
 }
 

@@ -15,7 +15,20 @@ export interface ChatMessage {
   content: string;
 }
 
+/** A model served over the OpenAI chat-completions API: a cloud service, or LM Studio or Ollama on a computer. */
+export interface ApiConfig {
+  /** Up to and including the version, e.g. https://openrouter.ai/api/v1 */
+  baseUrl: string;
+  /** The server's name for the model. */
+  model: string;
+  /** Empty when the server needs none. */
+  key: string;
+  contextTokens: number;
+}
+
 export interface LoadOptions {
+  /** Use this API instead of a model file. */
+  api?: ApiConfig | null;
   /** Default system prompt for conversations on this engine. */
   systemPrompt?: string;
   /** KV-cache budget in tokens. */
@@ -42,6 +55,8 @@ export interface GenerationResult {
   text: string;
   /** True when stop() ended the generation early. */
   stopped: boolean;
+  /** The reply hit the length limit, probably mid-sentence. */
+  truncated?: boolean;
   /** Null when it was aborted before the engine reported any. */
   stats: GenerationStats | null;
 }
@@ -69,6 +84,8 @@ export interface Sampler {
 
 /** Everything that defines a conversation besides its messages. */
 export interface ConversationSetup {
+  /** Goes to the model after the new message, but isn't part of the conversation. */
+  reminder?: string;
   systemPrompt?: string;
   /** Unset: the engine's defaults. */
   sampler?: Sampler;

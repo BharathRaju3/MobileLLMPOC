@@ -6,6 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
+import BranchOrigin from '@/components/BranchOrigin';
 import Chatbubble from '@/components/Chatbubble';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -30,7 +31,11 @@ export default function ChatArea() {
         inverted
         data={data}
         keyExtractor={(t) => t.id}
-        renderItem={({ item }) => <Chatbubble turn={item} isLast={item.id === lastId} />}
+        renderItem={({ item, index }) => (
+          // Inverted: the turn before this one comes after it.
+          <Chatbubble turn={item} isLast={item.id === lastId} answersUser={data[index + 1]?.role === 'user'} />
+        )}
+        ListFooterComponent={<BranchOrigin />} // above the first message
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"

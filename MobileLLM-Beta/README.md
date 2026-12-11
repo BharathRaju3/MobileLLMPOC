@@ -4,7 +4,7 @@
 > unchanged as a reference. The beta installs as its own app
 > (`com.anonymous.MobileLLM.beta`), so both can be on a phone at once. Chats don't carry over.
 
-Run LLMs entirely on your phone. Expo (SDK 55, React Native 0.83) app with
+Run LLMs entirely on your phone, or connect a bigger one through an API. Expo (SDK 55, React Native 0.83) app with
 on-device inference by [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
 through [`react-native-litert-lm`](https://www.npmjs.com/package/react-native-litert-lm).
 Roleplay is the core feature. Current state: **Android beta, in progress** (arm64, Android 12+).
@@ -12,15 +12,42 @@ Requirements live in [`../Project_Docs/Beta`](../Project_Docs/Beta).
 
 ## New since the alpha
 
+Checked on a phone (POCO F7):
+
 - **Stop works at every stage**: while a model loads, while it reads the chat, and
-  after leaving the chat and coming back. After a second without new text, the
-  chat offers "Taking long? Abort".
+  after leaving the chat and coming back.
 - **Chat memory** (Settings): 4K to 32K tokens, or Auto for the phone. A chat that
   outgrows it keeps going without its oldest messages, instead of failing.
 - **Longer characters**: definitions up to 12,000 characters, with their memory cost shown.
 - **Replies in the background**: a foreground service keeps a reply going with the
-  screen off. Not yet tested on a phone; see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+  screen off or another app in front.
 - **No lost text**: a "Continue" that fails keeps what was already written.
+
+Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)):
+
+- **Roleplay**: opening messages, example dialogue, scenarios, lorebooks with keywords,
+  and system prompts for the app or one character. Characters import and export as
+  V1/V2/V3 cards (JSON or PNG), lorebooks as SillyTavern JSON.
+- **Memory that lasts**: chat summaries (offered at 70% full, automatic, or by hand, and
+  editable), pinned messages, and a warning at 80% full.
+- **Cloud and network models**: anything with an OpenAI-style API, such as OpenRouter,
+  OpenAI and Gemini, or LM Studio and Ollama on a computer nearby.
+- **Chats**: edit, delete and branch messages, continue a finished reply, rename, pin,
+  search, duplicate, clear and export as text, and switch model mid-chat.
+- **Prompts**: save, search and insert them, also from a message.
+- **Feedback**: "Taking long? Abort" after 10 seconds without new text, and a note that
+  closing the app may stop a reply.
+- **First-run guide**.
+- **Formatted messages**: bold, italics and `*actions*`, headings, lists, quotes and code.
+  HTML is planned for the next phase; until then it shows as plain text.
+- **App lock** (Settings → Privacy, off by default): the phone's fingerprint, face or PIN when the
+  app opens or comes back. Chats can be hidden in the recent apps; on Android 12 that blocks
+  screenshots too.
+- **Backup and restore**: everything in one file, encrypted with a password of yours. API keys and
+  models are left out. A forgotten password can't be recovered.
+- **Opens on the last chat** (can be turned off), shows which model wrote a reply, and links a
+  branch to the chat it came from.
+- **Card reminders** (post-history instructions) and **secondary keywords** in lorebooks.
 
 ## Build and run
 
@@ -69,18 +96,26 @@ What the Dockerfile does to keep it small:
 
 | Measure | Effect |
 |---|---|
-| One NDK (27.1, React Native's) for every native module; `react-native-litert-lm` is patched to use the app's `ndkVersion` instead of its own default | Toolchain ~3 GB instead of ~5 GB |
+| One NDK (27.1, React Native's) for every native module: `plugins/with-android-build.js` sets it for modules that name none (such as `expo-sqlite`), and `react-native-litert-lm` is patched to use it | Toolchain ~3 GB instead of ~5 GB |
+| Gradle may not download SDK parts itself (`android.builder.sdkDownload=false`). If a module needs one, the build stops and names it: add it to the toolchain or fix the module's version | Before: a second NDK and Build-Tools, 2.3 GB in every build |
 | The Gradle build folders are deleted in the same step that creates them, after the APK is copied out | A build leaves almost nothing behind (before: ~4.7 GB per build) |
 | The Gradle and npm caches are cache mounts, kept between builds | Rebuilds take ~5 min instead of downloading everything again |
 | docker-compose uses a small `devtools` image (Node + platform-tools) | ~0.3 GB instead of the ~6 GB build toolchain |
 
-Housekeeping, when Docker gets big:
+Housekeeping, when Docker gets big. **The build cache is shared by every project
+on the computer**, so a general `docker builder prune -a` also deletes the other
+projects' layers. Look first, then delete single records:
 
 ```bash
-docker system df                                        # what Docker is using
-docker builder prune -f --filter "type!=exec.cachemount" # old layers; keeps the Gradle/npm caches
-docker builder prune -f --filter "type=exec.cachemount"  # also the Gradle/npm caches (next build is slow)
+docker system df                                # what Docker is using
+docker buildx du --verbose                      # every cache record: ID, size, command, last use
+docker buildx du --filter id=<ID>               # check that the filter matches only that record
+docker buildx prune -a -f --filter id=<ID>      # delete it
 ```
+
+Delete the newest layer of an old build first, then the ones it was built on
+(`Parents` in the verbose list). Keep the `exec.cachemount` records: they are the
+Gradle and npm caches, and without them the next build downloads everything again.
 
 Pruning frees space *inside* the disk file only. To give it back to Windows,
 quit Docker Desktop, then in an **administrator** PowerShell:
@@ -142,34 +177,50 @@ src/
     (tabs)/characters.tsx Characters, and the way to My personas
     (tabs)/models.tsx     Models: installed (load/unload/delete), catalog download, import
     chat/[id].tsx         a conversation
-    chat-settings/[id].tsx  one chat's character, persona, colour, instructions and settings
-    character/[id].tsx    create or edit a character or persona
+    chat-settings/[id].tsx  everything about one chat: who, where, model, memory, lorebooks, settings
+    start/[id].tsx        start a chat with a character
+    character/[id].tsx    create, edit or export a character or persona
+    texts/[kind].tsx      scenarios, prompts or system prompts; text/[kind]/[id].tsx edits one
+    lorebooks.tsx         lorebooks; lorebook/[id].tsx edits one
+    api-model/[id].tsx    connect a cloud or network model
+    welcome.tsx           first-run guide
     personas.tsx          My personas
-    settings.tsx          appearance, chat defaults, chat memory, privacy
+    settings.tsx          appearance, chat defaults, chat memory, app lock, privacy
+    backup.tsx            make or restore a backup
   engine/
     types.ts              LLMEngine interface: the only thing the app knows about inference
     litert.ts             LiteRT-LM implementation (backend choice, CPU fallback, error messages)
+    api.ts                OpenAI-style APIs, and RoutingEngine, which picks the engine for a model
     mock.ts               test implementation
     manager.ts            the one engine: queue (one load/generation at a time), context tracking
   chat/
-    generate.ts           generate() + respond / regenerate / continueReply / retry
+    generate.ts           generate() + respond / answer / regenerate / continueReply / retry, and summarise()
     memory.ts             context window size, and which messages fit in it
-    persona.ts            character + persona + instructions → system prompt
+    persona.ts            fills in the system prompt template
+    lore.ts               which lorebook entries the model sees
+    markup.ts             message formatting
     settings.ts           temperature, top-k, top-p, reply length, presets
-  db/                     encrypted SQLite (SQLCipher): schema + migrations, repo.ts holds all SQL
+  db/                     encrypted SQLite (SQLCipher): schema + migrations; repo.ts and roleplay.ts hold all SQL,
+                          backup.ts copies it to and from a backup file
+  formats/                character cards, lorebooks and PNG text, without files or database
+  characters/             pictures, and import/export (transfer.ts)
+  files.ts                the system's file pickers
+  backup.ts               making and restoring a backup: files, pictures, refreshing the app
   models/                 catalog, compatibility + storage rules, download/import/delete
-  state/                  zustand stores: engine status, library (chats/models), open chat, theme; awake.ts keeps
+  state/                  zustand stores: engine status, library (chats/models), open chat, theme, app lock; awake.ts keeps
                           the screen on and the app running during a reply
-  components/             ChatArea, Chatbubble, ChatBox, ModelPicker, ui (buttons, banners)
+  components/             ChatArea, Chatbubble, ChatBox, pickers, Sheets (pop-ups), ui (buttons, fields, banners)
   types/ChatTypes.ts      domain types
 modules/background-work/  Android foreground service (a local Expo module, Kotlin)
-__tests__/                unit tests
+modules/phone/            hides the preview in recent apps, and saves big files (the same, Kotlin)
+__tests__/                unit tests; screens.test.tsx renders every screen with a mock model
 ```
 
 ### Key ideas
 
 - **Swappable engine (NFR #41).** UI, chat logic and DB only see `LLMEngine`.
-  A llama.cpp or cloud engine means writing one class like `engine/litert.ts`.
+  `engine/litert.ts` runs models on the phone and `engine/api.ts` talks to a server.
+  A llama.cpp engine would be one more class.
 - **One `generate()` (Generate.jpg).** Every action builds three things (the
   history the model sees, the prompt, the message to write into) and calls the
   same function. Continue sends a "carry on" instruction and appends to the message.
@@ -180,6 +231,14 @@ __tests__/                unit tests
   messages. The cut moves rarely and in big steps, so most replies don't make the
   engine re-read the chat. Token counts are estimates; if the engine still says
   the window is full, the reply is retried with less.
+- **Turns have a position.** Ids are made from the clock, and a clock can be set back.
+- **A backup is the same database.** It is made by the same migrations, so a backup from an
+  older version is brought up to date like the app itself. A restore is one transaction: all or nothing.
+- **The system prompt is a template.** `{{character}}`, `{{scenario}}`, `{{lorebook}}`,
+  `{{persona}}`, `{{summary}}`, `{{pinned}}` and `{{instructions}}` are filled in before
+  each reply. Parts a template leaves out are added at the end.
+- **Summaries replace, but don't delete.** The model reads the summary instead of the
+  turns up to `chats.summary_position`; the user still sees all of them.
 - **Stopping is immediate.** Each reply has an `AbortController`. Aborting returns
   control at once; the engine winds down behind it, and the next request queues.
 - **Data model (ER diagram).** `chats 1─* turns 1─* messages`. A turn's
@@ -198,8 +257,7 @@ __tests__/                unit tests
 
 ## Not built yet
 
-Chat summaries, pinned memories, character import and export, scenarios, lorebooks,
-custom system prompts, message editing, branching, cloud and API models, prompt
-templates, onboarding, mascot, search, PDF export, markdown, image and voice input,
-background downloads, ads and payments, the web app and the iOS build. The
+Serving the model as an API to other apps, image and voice input, PDF export, markdown,
+search inside a chat, live performance figures, mascot, background downloads, ads and
+payments, the web app and the iOS build. The
 [PRD](../Project_Docs/Beta/PRD.xlsx) has the status of every story.

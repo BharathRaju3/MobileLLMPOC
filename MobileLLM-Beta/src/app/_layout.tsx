@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { Alert, Platform, StyleSheet, View } from 'react-native';
 
+import LockScreen from '@/components/LockScreen';
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -15,6 +16,7 @@ import * as repo from '@/db/repo';
 import { useResolvedTheme } from '@/hooks/use-theme';
 import { useAppearance } from '@/state/appearance';
 import { useLibrary } from '@/state/library';
+import { useLock, watchLock } from '@/state/lock';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -29,6 +31,7 @@ const unsupportedAndroid = Platform.OS === 'android' && Number(Platform.Version)
 async function start(): Promise<void> {
   const started = Date.now();
   const db = await getDb();
+  await useLock.getState().load(); // before anything is shown
   await useAppearance.getState().load().catch((e) => console.warn('[startup] theme load failed', e));
   await reconcileModels(CATALOG).catch((e) => console.warn('[startup] model reconcile failed', e));
   // Chats opened and left without a message (e.g. the app was killed first).
@@ -53,6 +56,7 @@ export default function RootLayout() {
       .finally(() => SplashScreen.hideAsync().catch(() => {}));
   };
   useEffect(boot, []);
+  useEffect(watchLock, []);
 
   const navTheme = dark ? DarkTheme : DefaultTheme;
 
@@ -90,6 +94,14 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="personas" options={{ title: 'My personas' }} />
           <Stack.Screen name="chat-settings/[id]" options={{ title: 'Chat settings' }} />
+          <Stack.Screen name="start/[id]" options={{ title: 'New chat' }} />
+          <Stack.Screen name="texts/[kind]" options={{ title: '' }} />
+          <Stack.Screen name="text/[kind]/[id]" options={{ title: '' }} />
+          <Stack.Screen name="lorebooks" options={{ title: 'Lorebooks' }} />
+          <Stack.Screen name="lorebook/[id]" options={{ title: '' }} />
+          <Stack.Screen name="api-model/[id]" options={{ title: '' }} />
+          <Stack.Screen name="backup" options={{ title: 'Backup and restore' }} />
+          <Stack.Screen name="welcome" options={{ headerShown: false }} />
         </Stack>
       ) : state instanceof Error ? (
         <View style={[styles.center, { backgroundColor: colors.background }]}>
@@ -118,6 +130,7 @@ export default function RootLayout() {
       ) : (
         <View style={{ flex: 1, backgroundColor: colors.background }} />
       )}
+      <LockScreen />
     </ThemeProvider>
   );
 }

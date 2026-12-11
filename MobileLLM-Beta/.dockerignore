@@ -8,3 +8,6 @@ dist
 *.apk
 *.log
 coverage
+# Not part of the app: editing them must not start a full rebuild
+*.md
+__tests__

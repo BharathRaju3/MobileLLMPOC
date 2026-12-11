@@ -3,21 +3,24 @@
  * chat store, so typing or streaming never re-renders the whole page
  * (Project_Docs/Beta/Truns Updates.jpg).
  */
-import { useHeaderHeight } from '@react-navigation/elements';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, StyleSheet, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import Avatar from '@/components/Avatar';
 import ChatArea from '@/components/ChatArea';
 import ChatBox from '@/components/ChatBox';
-import ModelPicker from '@/components/ModelPicker';
+import KeyboardAvoider from '@/components/KeyboardAvoider';
+import ModelPicker, { modelIcon } from '@/components/ModelPicker';
 import { ThemedText } from '@/components/themed-text';
 import { Banner, IconButton } from '@/components/ui';
+import { NEARLY_FULL } from '@/chat/memory';
 import { Spacing } from '@/constants/theme';
 import { ChatAccent, useTheme } from '@/hooks/use-theme';
 import { engine, useEngine } from '@/state/engine';
 import { useChat } from '@/state/chat';
+import { received } from '@/state/handoff';
 import { characterOf, useLibrary } from '@/state/library';
 
 /** The chat's own accent colours everything inside it (B30). */
@@ -30,10 +33,57 @@ export default function ChatPage() {
   );
 }
 
-function ChatScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+/** How long good news stays on screen. */
+const NOTICE_MS = 5000;
+
+/** Above the message box: an offer to summarise, or good news. */
+function ChatNotices() {
+  // One by one: the whole store changes with every streamed word.
+  const notice = useChat((s) => s.notice);
+  const busy = useChat((s) => s.busy);
+  const offerSummary = useChat((s) => s.offerSummary);
+  const summaries = useLibrary((s) => s.summaries);
+  const { notify, summarise, declineSummary } = useChat.getState();
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => notify(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice, notify]);
+
+  if (notice) return <Banner color="success" text={notice} />;
+  if (!busy && offerSummary && summaries === 'ask') {
+    return (
+      <Banner
+        color="accent"
+        text="This chat is getting long. Summarise the older messages, so the model remembers what matters?"
+        action={{ title: 'Summarise', onPress: () => void summarise() }}
+        onDismiss={declineSummary}
+      />
+    );
+  }
+  return null;
+}
+
+/** At the top, for as long as it is true: the chat memory is nearly full, or was too small. */
+function MemoryWarning() {
   const theme = useTheme();
-  const headerHeight = useHeaderHeight();
+  const memory = useChat((s) => s.memory);
+  const forgotten = useChat((s) => s.forgotten);
+  const full = memory !== null && memory >= NEARLY_FULL;
+  if (!forgotten && !full) return null;
+  return (
+    <ThemedText type="small" style={[styles.forgotten, { color: theme.warning }]}>
+      {forgotten > 0
+        ? `This chat is longer than the model's memory: it no longer sees the oldest ${forgotten} messages.`
+        : `Chat memory ${Math.min(100, Math.round(memory! * 100))}% full. The model will soon forget the oldest messages.`}
+    </ThemedText>
+  );
+}
+
+function ChatScreen() {
+  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
+  const [draft] = useState(() => received(from)[0]);
+  const theme = useTheme();
 
   const chat = useChat((s) => s.chat);
   const busy = useChat((s) => s.busy);
@@ -44,12 +94,17 @@ function ChatScreen() {
     characterOf(s.characters, s.chats.find((c) => c.id === chat?.id)?.partnerId ?? null, 'assistant'),
   );
   const { loadedModelId, loadingModelId, loadError, generating, stopping } = useEngine();
-  const forgotten = useChat((s) => s.forgotten);
 
+  // On focus, not once: another chat may have been opened on top of this one.
+  useFocusEffect(
+    useCallback(() => {
+      if (!id) return;
+      void useChat.getState().open(id);
+      void useLibrary.getState().setLastChat(id).catch((e) => console.warn('[chat] last chat', e));
+    }, [id]),
+  );
   useEffect(() => {
-    if (!id) return;
-    void useChat.getState().open(id);
-    return () => void useChat.getState().leave(id);
+    if (id) return () => void useChat.getState().leave(id);
   }, [id]);
 
   const model = models.find((m) => m.id === chat?.modelId) ?? null;
@@ -93,6 +148,8 @@ function ChatScreen() {
                 ) : (
                   <View style={[styles.dot, { backgroundColor: ready ? theme.success : theme.textSecondary }]} />
                 )}
+                {/* So it is always clear when a chat leaves the phone. */}
+                {model.api && <Ionicons name={modelIcon(model)} size={14} color={theme.textSecondary} />}
                 <ThemedText type="small" numberOfLines={1} style={{ color: theme.textSecondary, maxWidth: 96 }}>
                   {model.name}
                 </ThemedText>
@@ -108,7 +165,7 @@ function ChatScreen() {
           ),
         }}
       />
-      <KeyboardAvoidingView style={styles.screen} behavior="padding" keyboardVerticalOffset={headerHeight}>
+      <KeyboardAvoider>
         {chat && !model && (
           <View style={styles.pickRow}>
             <Banner color="warning" text="The model this chat used was removed. Pick another to keep chatting." />
@@ -129,14 +186,17 @@ function ChatScreen() {
         )}
         {error && <Banner color="danger" text={error} />}
 
+        <MemoryWarning />
         <ChatArea />
-        {forgotten > 0 && (
-          <ThemedText type="small" style={[styles.forgotten, { color: theme.textSecondary }]}>
-            This chat is longer than the model&apos;s memory: it no longer sees the oldest {forgotten} messages.
-          </ThemedText>
-        )}
-        <ChatBox onSend={(t) => void send(t)} onStop={stop} generating={busy} disabledReason={busy ? null : disabledReason} />
-      </KeyboardAvoidingView>
+        <ChatNotices />
+        <ChatBox
+          initialText={draft}
+          onSend={(t) => void send(t)}
+          onStop={stop}
+          generating={busy}
+          disabledReason={busy ? null : disabledReason}
+        />
+      </KeyboardAvoider>
     </View>
   );
 }
@@ -148,6 +208,6 @@ const styles = StyleSheet.create({
   headerModel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   pickRow: { gap: Spacing.one },
-  forgotten: { marginHorizontal: Spacing.three, marginBottom: Spacing.one, fontSize: 12 },
+  forgotten: { marginHorizontal: Spacing.three, marginVertical: Spacing.one, fontSize: 12 },
   picker: { marginHorizontal: Spacing.three, flexDirection: 'row' },
 });

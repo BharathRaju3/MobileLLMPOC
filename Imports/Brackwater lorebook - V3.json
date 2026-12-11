@@ -1,0 +1,40 @@
+{
+  "spec": "lorebook_v3",
+  "data": {
+    "name": "Brackwater",
+    "extensions": {},
+    "entries": [
+      {
+        "keys": [
+          "Brackwater",
+          "harbour"
+        ],
+        "content": "Brackwater's harbour bell has rung thirteen times at midnight since the flood of 1871.",
+        "extensions": {},
+        "enabled": true,
+        "insertion_order": 10,
+        "name": "The bell",
+        "comment": "The bell",
+        "constant": false,
+        "use_regex": false
+      },
+      {
+        "keys": [
+          "watch"
+        ],
+        "content": "The engraving inside the watch reads: \"Return me before the tide.\"",
+        "extensions": {},
+        "enabled": true,
+        "insertion_order": 20,
+        "name": "The watch",
+        "comment": "The watch",
+        "constant": false,
+        "secondary_keys": [
+          "engraving"
+        ],
+        "selective": true,
+        "use_regex": false
+      }
+    ]
+  }
+}

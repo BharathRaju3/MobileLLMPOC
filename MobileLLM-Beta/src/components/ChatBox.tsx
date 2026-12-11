@@ -3,15 +3,19 @@
  * and the input is locked until it finishes (US-33).
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PickerSheet } from '@/components/Sheets';
 import { ThemedText } from '@/components/themed-text';
+import { IconButton } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useChat } from '@/state/chat';
 import { useEngine } from '@/state/engine';
+import { useLibrary } from '@/state/library';
 
 interface Props {
   onSend: (text: string) => void;
@@ -20,6 +24,8 @@ interface Props {
   /** Why sending is unavailable (no model loaded, …), or null when it is. */
   disabledReason: string | null;
   placeholder?: string;
+  /** Text to start with, e.g. a saved prompt. */
+  initialText?: string;
   /** Extra controls left of the send button (e.g. the model picker on the home screen). */
   accessory?: React.ReactNode;
   /** Add the bottom safe-area inset (when the box sits at the bottom of the screen). */
@@ -27,12 +33,13 @@ interface Props {
 }
 
 /** Offer to abort once the model has shown nothing new for this long. */
-const SLOW_AFTER_MS = 1000;
+const SLOW_AFTER_MS = 10_000;
 
 /** What the model is doing and, when it goes quiet, a way out. */
 function BusyStatus({ onAbort }: { onAbort: () => void }) {
   const theme = useTheme();
   const text = useChat((s) => s.streaming?.text ?? '');
+  const summarising = useChat((s) => s.summarising);
   const loading = useEngine((s) => s.loadingModelId !== null);
   const [quiet, setQuiet] = useState<string | null>(null);
   useEffect(() => {
@@ -43,11 +50,16 @@ function BusyStatus({ onAbort }: { onAbort: () => void }) {
 
   return (
     <View style={styles.busy}>
-      <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>
-        {loading ? 'Loading the model…' : text ? 'Writing a reply…' : 'Reading the chat…'}
-      </ThemedText>
+      <View style={{ flex: 1 }}>
+        <ThemedText type="small" style={{ color: theme.textSecondary }}>
+          {loading ? 'Loading the model…' : summarising ? 'Summarising the chat…' : text ? 'Writing a reply…' : 'Reading the chat…'}
+        </ThemedText>
+        <ThemedText type="small" style={[styles.closing, { color: theme.textSecondary }]}>
+          Closing the app may stop this.
+        </ThemedText>
+      </View>
       {slow && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Abort this reply" hitSlop={8} onPress={onAbort} style={styles.abort}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Taking long? Abort" hitSlop={8} onPress={onAbort} style={styles.abort}>
           <ThemedText type="smallBold" style={{ color: theme.danger }}>
             Taking long? Abort
           </ThemedText>
@@ -63,12 +75,15 @@ export default function ChatBox({
   generating,
   disabledReason,
   placeholder = 'Type a message',
+  initialText = '',
   accessory,
   insetBottom = true,
 }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialText);
+  const [choosing, setChoosing] = useState(false);
+  const prompts = useLibrary((s) => s.texts.prompts);
   const canSend = !generating && !disabledReason && input.trim().length > 0;
 
   const send = () => {
@@ -127,11 +142,31 @@ export default function ChatBox({
         />
         {/* With an accessory (home screen) the buttons get their own row;
             without one (chat page) Send sits beside the input, at its bottom. */}
-        <View style={accessory ? styles.row : undefined}>
+        <View style={accessory ? styles.row : styles.buttons}>
           {accessory && <View style={styles.accessory}>{accessory}</View>}
+          <View style={styles.promptButton}>
+            <IconButton icon="bookmark-outline" label="Insert a saved prompt" disabled={generating} onPress={() => setChoosing(true)} />
+          </View>
           {sendButton}
         </View>
       </View>
+      {choosing && (
+        <PickerSheet
+          title="Insert a saved prompt"
+          options={prompts.map((p) => ({ id: p.id, title: p.name, subtitle: p.content.replace(/\s+/g, ' ') }))}
+          empty="Save the messages you write often, and insert them here."
+          onSelect={(id) => {
+            const text = prompts.find((p) => p.id === id)?.content ?? '';
+            setInput((now) => (now.trim() ? `${now.trimEnd()}\n${text}` : text));
+          }}
+          onClose={() => setChoosing(false)}
+          footer={{
+            icon: 'create-outline',
+            title: 'Manage prompts',
+            onPress: () => router.push({ pathname: '/texts/[kind]', params: { kind: 'prompts' } }),
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -140,10 +175,13 @@ const styles = StyleSheet.create({
   wrap: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth },
   status: { marginBottom: Spacing.one, marginLeft: Spacing.one },
   busy: { flexDirection: 'row', alignItems: 'center', minHeight: 32, marginLeft: Spacing.one },
+  closing: { fontSize: 12, lineHeight: 16 },
+  buttons: { flexDirection: 'row' },
+  promptButton: { height: 48, justifyContent: 'center' },
   abort: { minHeight: 32, justifyContent: 'center', paddingHorizontal: Spacing.two },
   box: { borderRadius: 24, paddingLeft: Spacing.three, paddingRight: Spacing.one, paddingVertical: Spacing.one },
   input: { fontSize: 16, maxHeight: 140, minHeight: 40, paddingVertical: Spacing.two, textAlignVertical: 'top' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   inline: { flexDirection: 'row', alignItems: 'flex-end' },
   // Same height as the send button (40 + 2×4 margin) so one line of text is centred on it
   inlineInput: { flex: 1, minHeight: 48, textAlignVertical: 'center' },

@@ -14,6 +14,8 @@ export class MockEngine implements LLMEngine {
   /** When set, send() waits on this before streaming (lets tests call stop() mid-generation). */
   gate: Promise<void> | null = null;
   failNext: Error | null = null;
+  /** Report the next reply as cut off at the length limit. */
+  cutNext = false;
   /** The context window the last load asked for. */
   contextTokens = 0;
   private stopped = false;
@@ -65,7 +67,9 @@ export class MockEngine implements LLMEngine {
       onToken(words[i]);
     }
     this.context.push({ role: 'user', content: text }, { role: 'assistant', content: out });
-    return { text: out, stopped: false, stats: { ttftMs: 1, totalMs: 2, completionTokens: words.length, tokensPerSecond: 10 } };
+    const truncated = this.cutNext;
+    this.cutNext = false;
+    return { text: out, stopped: false, truncated, stats: { ttftMs: 1, totalMs: 2, completionTokens: words.length, tokensPerSecond: 10 } };
   }
 
   stop(): void {

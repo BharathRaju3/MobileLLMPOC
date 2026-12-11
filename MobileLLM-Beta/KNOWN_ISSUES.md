@@ -1,22 +1,84 @@
 # Known issues
 
-## To verify on a phone: replies with the screen off or a pop-up in front
+## Not tried on a phone yet
 
-**Seen in the alpha** (POCO F7, HyperOS, Android 15): a reply stopped when the
-screen turned off or something covered the app.
+Everything under "Roleplay", "Cloud and network models" and "Chats" in the
+[README](README.md#new-since-the-alpha) was built after the last phone test.
+Automated tests cover the logic and render every screen, but not how it looks,
+Android's file pickers, the keyboard, or a real API service.
 
-**Changed in the beta:** `modules/background-work` runs a foreground service with
-a wake lock while a reply is written, so Android shouldn't freeze the app.
-The cause was never confirmed on the phone, so this needs a test:
+Tried since, on the POCO F7: importing characters (one from SillyTavern, and the
+V3 picture in `Imports`) and a SillyTavern lorebook, refusing
+bad files, and exporting a character as a picture. All worked.
 
-1. Ask for a long reply, turn the screen off for 30 seconds, and turn it on again.
-2. Ask for another, and pull down the notifications or open another app.
+New since that test, and not on a phone yet: text formatting, the app lock, hiding
+chats in the recent apps, backup and restore, opening on the last chat, model
+names, branch links, card reminders, secondary keywords and database version 6.
+For backups, the tests cover the copying but not the encryption: that is
+SQLCipher's, and only runs on a phone.
 
-If a reply still stops, run `adb logcat -s ReactNativeJS HybridLiteRTLM BackgroundWork`
-and look for `stopped=true` or an error. HyperOS may also need the app's battery
-saver set to "No restrictions".
+Three fixes for things seen in that test also still need a look on the phone:
+
+- A gap stayed under the message box after the keyboard closed.
+- Stop took about a second while the model was reading the chat.
+- Replies longer than 1,024 tokens were cut without notice. They now say so and offer Continue.
+
+## Replies in the background
+
+Fixed in the beta. On a POCO F7 (Android 16, HyperOS 3), a reply went on with the
+screen off for 34 seconds and behind the home screen. Not tested: several
+minutes with the screen off, really unplugged, or with a heavy app in front.
+
+Swiping the app away from the recent apps still ends a reply; the chat says so
+while it writes. If a reply stops otherwise, run
+`adb logcat -s ReactNativeJS HybridLiteRTLM BackgroundWork` and look for
+`stopped=true` or an error. HyperOS may also need the app's battery saver set to
+"No restrictions".
 
 ## Choosing a bigger chat memory than the phone can hold
 
 The app steps down to a smaller size when the library's estimate says it won't
-fit. That estimate is rough, so 16K and 32K need testing on real phones.
+fit. That estimate is rough. 16K works on a POCO F7; 32K is untested.
+
+## Models on the local network use plain http
+
+LM Studio and Ollama don't offer https, so the app allows http. It does so only
+for private addresses (`normalizeBaseUrl` in `src/engine/api.ts`); anything on
+the internet must use https. Someone on the same network could read those chats.
+
+## Setting the phone's clock back
+
+Fixed for messages with database version 6: turns have a `position` number.
+Versions of one reply ("2/3") are still sorted by id, so after a clock was set
+back, a new version can show up before an older one. Nothing is lost.
+
+## What the app lock is for
+
+It stops someone who holds the unlocked phone. If the phone's own screen lock is
+removed, which takes its PIN, the app opens without asking. With "At once", the
+app also locks after choosing a file or picture, because that is another app.
+
+## A character's reminder takes chat memory
+
+It goes to the model after every new message, and a model on the phone keeps the
+ones from earlier messages until it reads the chat again. A reminder over 5% of the
+chat memory is put in the system prompt instead, where it counts once.
+
+## "MobileLLM couldn't open its storage" in the test build of 11 December
+
+Seen once on the POCO F7, on the first start after the update, which happened
+while the phone was locked; 29 cold starts after it were fine. expo-sqlite lost a
+statement object before its SQL ran (`SharedObject ... doesn't contain valid id`).
+Why is not known. The chats are fine: close the app and open it again.
+
+In that build, the same glitch one step earlier would look like a lost key and
+offer "Erase and start over". Don't tap it. In newer builds such a query
+is tried again, and the glitch never leads to that offer.
+
+## Parts of character cards and lorebooks the chat doesn't use yet
+
+Kept for export, but not used.
+
+- HTML and creator notes: planned for the next phase, in a locked-down viewer where
+  scripts never run and pictures from the internet stay off until tapped.
+- Regular expressions as keywords, nicknames and lorebook decorators (V3).

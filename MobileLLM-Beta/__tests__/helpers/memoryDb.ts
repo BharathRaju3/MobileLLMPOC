@@ -1,12 +1,14 @@
 // The app's Db interface over Node's built-in SQLite, so tests run the real SQL.
 import { DatabaseSync } from 'node:sqlite';
 
-import type { Db, SqlValue } from '@/db/db';
+import { reliable, type Db, type SqlValue } from '@/db/db';
 import { migrate } from '@/db/schema';
 
-export function rawMemoryDb(): Db {
-  const d = new DatabaseSync(':memory:');
-  return {
+export const rawMemoryDb = (): Db => fileDb(':memory:').db;
+
+export function fileDb(path: string): { db: Db; close: () => void } {
+  const d = new DatabaseSync(path);
+  const db = reliable({
     async execAsync(sql: string) {
       d.exec(sql);
     },
@@ -21,8 +23,9 @@ export function rawMemoryDb(): Db {
       return (d.prepare(sql).get(...params) ?? null) as T | null;
     },
     async withTransactionAsync(task: () => Promise<void>) {
-      d.exec('BEGIN');
+      // Like expo-sqlite: a BEGIN that fails rolls back too.
       try {
+        d.exec('BEGIN');
         await task();
         d.exec('COMMIT');
       } catch (e) {
@@ -30,7 +33,8 @@ export function rawMemoryDb(): Db {
         throw e;
       }
     },
-  };
+  });
+  return { db, close: () => d.close() };
 }
 
 export async function memoryDb(): Promise<Db> {

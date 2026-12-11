@@ -12,6 +12,8 @@ import {
   type NativePhase,
 } from 'react-native-litert-lm';
 
+import { looksCut, REPLY_TOKENS } from '@/chat/memory';
+
 import {
   EngineError,
   type ConversationSetup,
@@ -101,7 +103,12 @@ export class LiteRTEngine implements LLMEngine {
     for (let i = 0; i < attempts.length; ) {
       const backend = attempts[i];
       try {
-        await llm.loadModel(modelPath, { backend, systemPrompt: options.systemPrompt, maxContextTokens: context });
+        await llm.loadModel(modelPath, {
+          backend,
+          systemPrompt: options.systemPrompt,
+          maxContextTokens: context,
+          maxOutputTokens: REPLY_TOKENS,
+        });
         this.loaded = true;
         return { backend, contextTokens: context, loadMs: Date.now() - started };
       } catch (e) {
@@ -151,6 +158,7 @@ export class LiteRTEngine implements LLMEngine {
     const started = Date.now();
     let firstTokenAt = 0;
     let streamed = '';
+    let pieces = 0;
 
     const stats = () => {
       const s = llm.getStats();
@@ -168,12 +176,14 @@ export class LiteRTEngine implements LLMEngine {
         if (!token) return;
         if (!firstTokenAt) firstTokenAt = Date.now();
         streamed += token;
+        pieces++;
         onToken(token);
       });
       // A cancelled message may also resolve (with its partial text) rather than
       // reject. Either way the engine's context was reset by stop(): report it.
       if (this.stopRequested) return { text: streamed, stopped: true, stats: stats() };
-      return { text: full || streamed, stopped: false, stats: stats() };
+      const reply = full || streamed;
+      return { text: reply, stopped: false, truncated: looksCut(reply, pieces), stats: stats() };
     } catch (e) {
       const code = toLiteRTLMError(e, 'execute').code;
       if (this.stopRequested || code === 'INFERENCE_CANCELLED') {

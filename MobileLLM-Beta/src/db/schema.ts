@@ -103,6 +103,131 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE chats ADD COLUMN accent TEXT;
   `,
+  /* 5: roleplay (V2). Scenarios, system prompts, saved prompts and lorebooks;
+     greetings and card data on characters; summaries and pins on chats; and
+     models behind an API. Only adds: nothing existing is rebuilt. */ `
+  CREATE TABLE system_prompts (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  INSERT INTO system_prompts (id, name, content, builtin, created_at, updated_at) VALUES
+    ('default', 'Default', '{{character}}
+
+{{scenario}}
+
+{{lorebook}}
+
+{{persona}}
+
+{{summary}}
+
+{{pinned}}
+
+{{instructions}}', 1, 0, 0),
+    ('roleplay', 'Roleplay', 'This is a roleplay. Write only {{char}}''s words and actions, never {{user}}''s. Stay in character, stay true to what has happened so far, and move the scene forward. Put actions between *asterisks*.
+
+{{character}}
+
+{{scenario}}
+
+{{lorebook}}
+
+{{persona}}
+
+{{summary}}
+
+{{pinned}}
+
+{{instructions}}', 1, 1, 1);
+
+  CREATE TABLE scenarios (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE prompts (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+
+  CREATE TABLE lorebooks (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE lore_entries (
+    id           TEXT PRIMARY KEY NOT NULL,
+    lorebook_id  TEXT NOT NULL REFERENCES lorebooks(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL DEFAULT '',
+    keys_json    TEXT NOT NULL DEFAULT '[]',
+    content      TEXT NOT NULL,
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    always       INTEGER NOT NULL DEFAULT 0,
+    position     INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX lore_entries_book ON lore_entries(lorebook_id, position);
+  CREATE TABLE character_lorebooks (
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    lorebook_id  TEXT NOT NULL REFERENCES lorebooks(id) ON DELETE CASCADE,
+    PRIMARY KEY (character_id, lorebook_id)
+  );
+  CREATE TABLE chat_lorebooks (
+    chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    lorebook_id  TEXT NOT NULL REFERENCES lorebooks(id) ON DELETE CASCADE,
+    PRIMARY KEY (chat_id, lorebook_id)
+  );
+
+  ALTER TABLE characters ADD COLUMN greeting TEXT NOT NULL DEFAULT '';
+  ALTER TABLE characters ADD COLUMN scenario TEXT NOT NULL DEFAULT '';
+  ALTER TABLE characters ADD COLUMN examples TEXT NOT NULL DEFAULT '';
+  ALTER TABLE characters ADD COLUMN system_prompt_id TEXT REFERENCES system_prompts(id) ON DELETE SET NULL;
+  -- The card it was imported from, so exporting keeps fields this app doesn't use.
+  ALTER TABLE characters ADD COLUMN card_json TEXT;
+
+  ALTER TABLE chats ADD COLUMN scenario_id TEXT REFERENCES scenarios(id) ON DELETE SET NULL;
+  ALTER TABLE chats ADD COLUMN summary TEXT;
+  -- The last turn the summary covers: the model reads the summary instead of it and everything before.
+  ALTER TABLE chats ADD COLUMN summary_until TEXT;
+  ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+
+  -- Set: a model behind an API, not a file. Its source is stored as 'imported' and
+  -- its file_path as 'api:<id>', since the CHECK on source can't change in place.
+  ALTER TABLE models ADD COLUMN api_json TEXT;
+  `,
+  /* 6: where things came from, and an order that doesn't depend on the phone's clock. */ `
+  -- The chat this one was branched from.
+  ALTER TABLE chats ADD COLUMN parent_id TEXT REFERENCES chats(id) ON DELETE SET NULL;
+  -- The model that wrote it. Its name, not its id: that outlives a deleted model.
+  ALTER TABLE messages ADD COLUMN model_name TEXT;
+  -- Imported fields this app doesn't use (such as secondary keywords), kept for export.
+  ALTER TABLE lore_entries ADD COLUMN extra_json TEXT;
+
+  -- A turn's place in its chat, from 1. Ids sort by the clock, which can be set back.
+  ALTER TABLE turns ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+  UPDATE turns SET position = n.position FROM
+    (SELECT id, row_number() OVER (PARTITION BY chat_id ORDER BY id) AS position FROM turns) AS n
+    WHERE n.id = turns.id;
+  DROP INDEX turns_chat;
+  CREATE UNIQUE INDEX turns_chat ON turns(chat_id, position);
+  -- The summary covers every turn up to this position (was: a turn's id, which can be deleted).
+  ALTER TABLE chats ADD COLUMN summary_position INTEGER;
+  UPDATE chats SET summary_position = (SELECT count(*) FROM turns WHERE chat_id = chats.id AND id <= summary_until)
+    WHERE summary_until IS NOT NULL;
+  ALTER TABLE chats DROP COLUMN summary_until;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

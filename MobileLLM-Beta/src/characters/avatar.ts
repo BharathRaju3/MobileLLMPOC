@@ -3,7 +3,7 @@
  * the system editor, shrunk to 256 px and kept in app storage
  * (documentDirectory/avatars/), so they survive the gallery photo being deleted.
  */
-import { copyAsync, deleteAsync, documentDirectory, makeDirectoryAsync } from 'expo-file-system/legacy';
+import { copyAsync, deleteAsync, documentDirectory, EncodingType, makeDirectoryAsync, readAsStringAsync, writeAsStringAsync } from 'expo-file-system/legacy';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { uuidv7 } from 'uuidv7';
@@ -21,7 +21,30 @@ export async function pickAvatar(): Promise<string | null> {
   });
   if (result.canceled || !result.assets?.[0]) return null;
 
-  const image = await ImageManipulator.manipulate(result.assets[0].uri)
+  return saveAvatar(result.assets[0].uri);
+}
+
+/** Use the picture of an imported character card: the top square, where the face usually is. */
+export async function avatarFromCard(uri: string): Promise<string> {
+  const { width, height } = await ImageManipulator.manipulate(uri).renderAsync();
+  const side = Math.min(width, height);
+  const crop = { originX: Math.floor((width - side) / 2), originY: 0, width: side, height: side };
+  const square = await ImageManipulator.manipulate(uri).crop(crop).renderAsync();
+  const saved = await square.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+  return saveAvatar(saved.uri);
+}
+
+/** A picture as a PNG, in base64, to put a character card into. */
+export async function pictureAsPng(uri: string): Promise<string> {
+  const image = await ImageManipulator.manipulate(uri).renderAsync();
+  const saved = await image.saveAsync({ format: SaveFormat.PNG, base64: true });
+  await deleteAsync(saved.uri, { idempotent: true });
+  if (!saved.base64) throw new Error("The picture couldn't be read.");
+  return saved.base64;
+}
+
+async function saveAvatar(square: string): Promise<string> {
+  const image = await ImageManipulator.manipulate(square)
     .resize({ width: AVATAR_SIZE, height: AVATAR_SIZE })
     .renderAsync();
   const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
@@ -30,6 +53,17 @@ export async function pickAvatar(): Promise<string | null> {
   const dest = `${AVATAR_DIR}${uuidv7()}.jpg`;
   await copyAsync({ from: saved.uri, to: dest });
   await deleteAsync(saved.uri, { idempotent: true });
+  return dest;
+}
+
+/** A saved picture in base64, for a backup. */
+export const readAvatar = (uri: string) => readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+
+/** Save a picture from a backup. */
+export async function writeAvatar(base64: string): Promise<string> {
+  await makeDirectoryAsync(AVATAR_DIR, { intermediates: true });
+  const dest = `${AVATAR_DIR}${uuidv7()}.jpg`;
+  await writeAsStringAsync(dest, base64, { encoding: EncodingType.Base64 });
   return dest;
 }
 

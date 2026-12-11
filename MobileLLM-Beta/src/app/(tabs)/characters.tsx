@@ -1,33 +1,26 @@
 /**
  * Characters the model can play. Tap one to edit it, or "Chat" to start a
- * chat with it. "My personas" at the top holds who you are in a chat.
+ * chat with it. At the top: who you are in a chat, and the scenarios, lorebooks
+ * and prompts to play with. Characters can be imported from other apps.
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
+import { importCharacter } from '@/characters/transfer';
 import Avatar from '@/components/Avatar';
+import { explain } from '@/components/ChatMenu';
 import { ThemedText } from '@/components/themed-text';
-import { Button, IconButton, ScreenHeader } from '@/components/ui';
+import { Button, IconButton, ScreenHeader, type IconName } from '@/components/ui';
 import { BottomTabInset, Spacing } from '@/constants/theme';
-import { getDb } from '@/db';
-import * as repo from '@/db/repo';
 import { useTheme } from '@/hooks/use-theme';
-import { useEngine } from '@/state/engine';
+import { handOver } from '@/state/handoff';
 import { useLibrary } from '@/state/library';
 import type { Character } from '@/types/ChatTypes';
 
 function CharacterTile({ character }: { character: Character }) {
   const theme = useTheme();
-  const defaultModelId = useLibrary((s) => s.defaultModelId);
-  const generating = useEngine((s) => s.generating && !s.stopping);
-
-  const startChat = async () => {
-    const chat = await repo.createChat(await getDb(), { modelId: defaultModelId, partnerId: character.id });
-    await useLibrary.getState().refresh();
-    router.push({ pathname: '/chat/[id]', params: { id: chat.id } });
-  };
-
   return (
     <Pressable
       accessibilityRole="button"
@@ -48,8 +41,7 @@ function CharacterTile({ character }: { character: Character }) {
         label={`Chat with ${character.name}`}
         size={24}
         color="accent"
-        disabled={!defaultModelId || generating}
-        onPress={startChat}
+        onPress={() => router.push({ pathname: '/start/[id]', params: { id: character.id } })}
       />
     </Pressable>
   );
@@ -87,6 +79,38 @@ function MyPersonasRow({ personas, defaultName }: { personas: Character[]; defau
   );
 }
 
+const KIT: { icon: IconName; title: string; open: () => void }[] = [
+  { icon: 'map-outline', title: 'Scenarios', open: () => router.push({ pathname: '/texts/[kind]', params: { kind: 'scenarios' } }) },
+  { icon: 'book-outline', title: 'Lorebooks', open: () => router.push('/lorebooks') },
+  { icon: 'bookmark-outline', title: 'Prompts', open: () => router.push({ pathname: '/texts/[kind]', params: { kind: 'prompts' } }) },
+  {
+    icon: 'document-text-outline',
+    title: 'System prompts',
+    open: () => router.push({ pathname: '/texts/[kind]', params: { kind: 'system_prompts' } }),
+  },
+];
+
+/** The other things a roleplay is made of. */
+function Kit() {
+  const theme = useTheme();
+  return (
+    <View style={styles.kit}>
+      {KIT.map((k) => (
+        <Pressable
+          key={k.title}
+          accessibilityRole="button"
+          onPress={k.open}
+          style={({ pressed }) => [styles.kitItem, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement }]}>
+          <Ionicons name={k.icon} size={20} color={theme.accent} />
+          <ThemedText type="small" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {k.title}
+          </ThemedText>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export default function CharactersScreen() {
   const theme = useTheme();
   // Select the stored list, filter outside: a selector returning a new array re-renders forever.
@@ -95,25 +119,46 @@ export default function CharactersScreen() {
   const personas = all.filter((c) => c.kind === 'user');
   const defaultPersonaId = useLibrary((s) => s.defaultPersonaId);
   const defaultName = personas.find((p) => p.id === defaultPersonaId)?.name;
+  const [importing, setImporting] = useState(false);
+
+  const onImport = async () => {
+    setImporting(true);
+    try {
+      const imported = await importCharacter();
+      if (imported) router.push({ pathname: '/character/[id]', params: { id: imported.id, from: handOver(imported.note) } });
+    } catch (e) {
+      explain("Couldn't import that file")(e);
+    } finally {
+      setImporting(false);
+    }
+  };
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScreenHeader
         title="Characters"
         right={
-          <IconButton
-            icon="add"
-            label="New character"
-            size={28}
-            onPress={() => router.push({ pathname: '/character/[id]', params: { id: 'new', kind: 'assistant' } })}
-          />
+          <View style={styles.headerButtons}>
+            <IconButton icon="download-outline" label="Import a character" size={24} disabled={importing} onPress={() => void onImport()} />
+            <IconButton
+              icon="add"
+              label="New character"
+              size={28}
+              onPress={() => router.push({ pathname: '/character/[id]', params: { id: 'new', kind: 'assistant' } })}
+            />
+          </View>
         }
       />
       <FlatList
         data={characters}
         keyExtractor={(c) => c.id}
         renderItem={({ item }) => <CharacterTile character={item} />}
-        ListHeaderComponent={<MyPersonasRow personas={personas} defaultName={defaultName} />}
+        ListHeaderComponent={
+          <>
+            <MyPersonasRow personas={personas} defaultName={defaultName} />
+            <Kit />
+          </>
+        }
         ListFooterComponent={
           characters.length <= 1 ? (
             <View style={styles.empty}>
@@ -126,6 +171,7 @@ export default function CharactersScreen() {
                 icon="add"
                 onPress={() => router.push({ pathname: '/character/[id]', params: { id: 'new', kind: 'assistant' } })}
               />
+              <Button title="Import a character card" kind="secondary" icon="download-outline" loading={importing} onPress={() => void onImport()} />
             </View>
           ) : null
         }
@@ -149,7 +195,19 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   tileBody: { flex: 1, gap: 2 },
-  personas: { marginBottom: Spacing.three, borderWidth: StyleSheet.hairlineWidth },
+  headerButtons: { flexDirection: 'row' },
+  kit: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginHorizontal: Spacing.three, marginBottom: Spacing.three },
+  kitItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    minHeight: 48,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.three,
+    flexGrow: 1,
+    flexBasis: '45%',
+  },
+  personas: { marginBottom: Spacing.two, borderWidth: StyleSheet.hairlineWidth },
   faces: { flexDirection: 'row' },
   face: { borderWidth: 2, borderRadius: 999 },
   faceOverlap: { marginLeft: -14 },

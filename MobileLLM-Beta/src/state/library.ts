@@ -10,14 +10,24 @@ import { contextTokensFor, parseContextChoice, type ContextChoice } from '@/chat
 import { DEFAULT_SETTINGS, type ChatSettings, type Preset } from '@/chat/settings';
 import { getDb } from '@/db';
 import * as repo from '@/db/repo';
+import * as rp from '@/db/roleplay';
+import type { ApiConfig } from '@/engine/types';
+import type { LorebookDraft } from '@/formats/cards';
 import { engine } from '@/state/engine';
-import type { Character, CharacterKind, ChatListItem, InstalledModel } from '@/types/ChatTypes';
+import type {
+  Character,
+  CharacterKind,
+  ChatListItem,
+  InstalledModel,
+  Lorebook,
+  TextItem,
+  TextKind,
+} from '@/types/ChatTypes';
 
-export interface CharacterDraft {
-  name: string;
-  definition: string;
-  avatarUri: string | null;
-}
+export type CharacterDraft = Partial<repo.CharacterFields> & { name: string };
+
+/** What to do when a chat grows: offer a summary, write one unasked, or neither. */
+export type SummaryMode = 'ask' | 'auto' | 'off';
 
 interface LibraryState {
   ready: boolean;
@@ -34,6 +44,20 @@ interface LibraryState {
   defaultSettings: ChatSettings;
   /** How much of a chat the model can see. */
   contextChoice: ContextChoice;
+  /** Scenarios, system prompts and saved prompts. */
+  texts: Record<TextKind, TextItem[]>;
+  lorebooks: Lorebook[];
+  /** The scenario for new chats; null uses the character's own. */
+  scenarioId: string | null;
+  /** The system prompt for characters without their own. */
+  systemPromptId: string;
+  summaries: SummaryMode;
+  /** The chat last opened, if it still exists. */
+  lastChatId: string | null;
+  /** Open the app on that chat. */
+  resume: boolean;
+  /** The first-run guide was finished or skipped. */
+  onboarded: boolean;
   refresh: () => Promise<void>;
   setDefaultModel: (id: string | null) => Promise<void>;
   deleteChat: (id: string) => Promise<void>;
@@ -44,6 +68,18 @@ interface LibraryState {
   setLastPartner: (id: string) => Promise<void>;
   setDefaultSettings: (settings: ChatSettings) => Promise<void>;
   setContextChoice: (choice: ContextChoice) => Promise<void>;
+  setScenario: (id: string | null) => Promise<void>;
+  setSystemPrompt: (id: string) => Promise<void>;
+  setSummaries: (mode: SummaryMode) => Promise<void>;
+  setLastChat: (id: string) => Promise<void>;
+  setResume: (resume: boolean) => Promise<void>;
+  finishOnboarding: () => Promise<void>;
+  saveText: (kind: TextKind, id: string | null, name: string, content: string) => Promise<string>;
+  deleteText: (kind: TextKind, id: string) => Promise<void>;
+  saveLorebook: (id: string | null, book: LorebookDraft) => Promise<string>;
+  deleteLorebook: (id: string) => Promise<void>;
+  /** Add (id null) or change a model behind an API. */
+  saveApiModel: (id: string | null, name: string, api: ApiConfig) => Promise<string>;
   savePreset: (name: string, settings: ChatSettings) => Promise<void>;
   deletePreset: (id: string) => Promise<void>;
 }
@@ -57,6 +93,9 @@ export function characterOf(characters: Character[], id: string | null, kind: Ch
 /** The context window in tokens that `choice` means on this phone. */
 export const contextSize = (choice: ContextChoice) => contextTokensFor(choice, Device.totalMemory ?? 0);
 
+/** The built-in system prompt, from migration 5. */
+export const BUILTIN_SYSTEM_PROMPT_ID = 'default';
+
 export const useLibrary = create<LibraryState>((set, get) => ({
   ready: false,
   chats: [],
@@ -68,6 +107,14 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   presets: [],
   defaultSettings: DEFAULT_SETTINGS,
   contextChoice: 'auto',
+  texts: { scenarios: [], system_prompts: [], prompts: [] },
+  lorebooks: [],
+  scenarioId: null,
+  systemPromptId: BUILTIN_SYSTEM_PROMPT_ID,
+  summaries: 'ask',
+  lastChatId: null,
+  resume: true,
+  onboarded: true,
 
   refresh: async () => {
     const db = await getDb();
@@ -81,6 +128,18 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       repo.listPresets(db),
       repo.getDefaultSettings(db),
       repo.getPref(db, repo.PREF_CONTEXT),
+    ]);
+    const [scenarios, systemPrompts, prompts, lorebooks, scenario, systemPrompt, summaries, onboarded, lastChat, startOnList] = await Promise.all([
+      rp.listTexts(db, 'scenarios'),
+      rp.listTexts(db, 'system_prompts'),
+      rp.listTexts(db, 'prompts'),
+      rp.listLorebooks(db),
+      repo.getPref(db, repo.PREF_LAST_SCENARIO),
+      repo.getPref(db, repo.PREF_SYSTEM_PROMPT),
+      repo.getPref(db, repo.PREF_SUMMARIES),
+      repo.getPref(db, repo.PREF_ONBOARDED),
+      repo.getPref(db, repo.PREF_LAST_CHAT),
+      repo.getPref(db, repo.PREF_START_ON_LIST),
     ]);
     const contextChoice = parseContextChoice(context);
     engine.setContextTokens(contextSize(contextChoice));
@@ -101,6 +160,15 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       presets,
       defaultSettings,
       contextChoice,
+      texts: { scenarios, system_prompts: systemPrompts, prompts },
+      lorebooks,
+      scenarioId: scenarios.some((s) => s.id === scenario) ? scenario : null,
+      systemPromptId: systemPrompts.some((s) => s.id === systemPrompt) ? systemPrompt! : BUILTIN_SYSTEM_PROMPT_ID,
+      summaries: summaries === 'auto' || summaries === 'off' ? summaries : 'ask',
+      lastChatId: chats.some((c) => c.id === lastChat) ? lastChat : null,
+      resume: startOnList === null,
+      // Someone who already has chats or models doesn't need the guide.
+      onboarded: onboarded !== null || chats.length > 0 || models.length > 0,
     });
   },
 
@@ -120,7 +188,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     if (id) {
       const before = await repo.getCharacter(db, id);
       await repo.updateCharacter(db, id, draft);
-      if (before && before.avatarUri !== draft.avatarUri) await deleteAvatar(before.avatarUri);
+      if (before && draft.avatarUri !== undefined && before.avatarUri !== draft.avatarUri) await deleteAvatar(before.avatarUri);
     } else {
       savedId = (await repo.createCharacter(db, { kind, ...draft })).id;
     }
@@ -158,6 +226,67 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     // The window is fixed when a model loads, so load it again (after any reply in progress).
     const loaded = get().models.find((m) => m.id === engine.getState().loadedModelId);
     if (loaded) await engine.ensureLoaded(loaded).catch(() => {}); // failure shows via useEngine().loadError
+  },
+
+  setScenario: async (id) => {
+    set({ scenarioId: id });
+    await repo.setPref(await getDb(), repo.PREF_LAST_SCENARIO, id);
+  },
+
+  setSystemPrompt: async (id) => {
+    set({ systemPromptId: id });
+    await repo.setPref(await getDb(), repo.PREF_SYSTEM_PROMPT, id === BUILTIN_SYSTEM_PROMPT_ID ? null : id);
+  },
+
+  setSummaries: async (mode) => {
+    set({ summaries: mode });
+    await repo.setPref(await getDb(), repo.PREF_SUMMARIES, mode === 'ask' ? null : mode);
+  },
+
+  setLastChat: async (id) => {
+    if (id === get().lastChatId) return;
+    set({ lastChatId: id });
+    await repo.setPref(await getDb(), repo.PREF_LAST_CHAT, id);
+  },
+
+  setResume: async (resume) => {
+    set({ resume });
+    await repo.setPref(await getDb(), repo.PREF_START_ON_LIST, resume ? null : '1');
+  },
+
+  finishOnboarding: async () => {
+    set({ onboarded: true });
+    await repo.setPref(await getDb(), repo.PREF_ONBOARDED, '1');
+  },
+
+  saveText: async (kind, id, name, content) => {
+    const saved = await rp.saveText(await getDb(), kind, id, name, content);
+    await get().refresh();
+    return saved;
+  },
+
+  deleteText: async (kind, id) => {
+    await rp.deleteText(await getDb(), kind, id);
+    await get().refresh();
+  },
+
+  saveLorebook: async (id, book) => {
+    const saved = await rp.saveLorebook(await getDb(), id, book);
+    await get().refresh();
+    return saved;
+  },
+
+  deleteLorebook: async (id) => {
+    await rp.deleteLorebook(await getDb(), id);
+    await get().refresh();
+  },
+
+  saveApiModel: async (id, name, api) => {
+    const saved = await repo.saveApiModel(await getDb(), id, name, api);
+    // The engine still has the old address and key.
+    if (engine.getState().loadedModelId === saved) await engine.unload();
+    await get().refresh();
+    return saved;
   },
 
   savePreset: async (name, settings) => {

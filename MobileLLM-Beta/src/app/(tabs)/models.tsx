@@ -5,11 +5,14 @@
  * - Storage checked before a download starts (US-37, NFR #22)
  * - Explicit Load / Unload (US-32), delete with "Free up X GB?" (US-43)
  * - Import a .litertlm file already on the phone (story B13, US-38)
+ * - Connect a model behind an API: a cloud service or a computer nearby
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 
+import { modelDetails, modelIcon } from '@/components/ModelPicker';
 import { ThemedText } from '@/components/themed-text';
 import { Banner, Button, Chip, IconButton, ScreenHeader } from '@/components/ui';
 import { BottomTabInset, Spacing, type ThemeColor } from '@/constants/theme';
@@ -45,12 +48,12 @@ function InstalledCard({ model, isDefault }: { model: InstalledModel; isDefault:
   const loaded = loadedModelId === model.id;
   const loading = loadingModelId === model.id;
   const error = loadError?.modelId === model.id ? loadError.message : null;
-  const rating = rateModel(deviceSummary(), catalogModel(model.catalogId ?? '')?.minRamGb ?? estimateMinRamGb(model.sizeBytes));
+  const rating = model.api ? null : rateModel(deviceSummary(), catalogModel(model.catalogId ?? '')?.minRamGb ?? estimateMinRamGb(model.sizeBytes));
 
   const confirmDelete = () =>
     Alert.alert(
       `Delete ${model.name}?`,
-      `Free up ${formatBytes(model.sizeBytes)}?${loaded ? ' It is loaded right now and will be unloaded first.' : ''} Chats that used it stay, but need another model to continue.`,
+      `${model.api ? 'The address and key are removed from this phone.' : `Free up ${formatBytes(model.sizeBytes)}?`}${loaded ? ' It is in use right now and will be unloaded first.' : ''} Chats that used it stay, but need another model to continue.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -67,13 +70,22 @@ function InstalledCard({ model, isDefault }: { model: InstalledModel; isDefault:
   return (
     <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
       <View style={styles.cardTop}>
+        {model.api && <Ionicons name={modelIcon(model)} size={22} color={theme.textSecondary} />}
         <View style={{ flex: 1, gap: 2 }}>
           <ThemedText type="smallBold">{model.name}</ThemedText>
           <ThemedText type="small" style={{ color: theme.textSecondary }}>
-            {formatBytes(model.sizeBytes)} · {model.source === 'imported' ? 'Imported' : 'Downloaded'}
-            {loaded && backend ? ` · running on ${backend.toUpperCase()}` : ''}
+            {modelDetails(model)}
+            {!model.api && loaded && backend ? ` · running on ${backend.toUpperCase()}` : ''}
           </ThemedText>
         </View>
+        {model.api && (
+          <IconButton
+            icon="create-outline"
+            label={`Edit ${model.name}`}
+            disabled={generating && loaded}
+            onPress={() => router.push({ pathname: '/api-model/[id]', params: { id: model.id } })}
+          />
+        )}
         <IconButton
           icon={isDefault ? 'star' : 'star-outline'}
           color={isDefault ? 'warning' : 'textSecondary'}
@@ -82,7 +94,7 @@ function InstalledCard({ model, isDefault }: { model: InstalledModel; isDefault:
         />
         <IconButton icon="trash-outline" label={`Delete ${model.name}`} onPress={confirmDelete} disabled={generating && loaded} />
       </View>
-      <Chip text={RATING[rating.rating].label} color={RATING[rating.rating].color} />
+      {rating && <Chip text={RATING[rating.rating].label} color={RATING[rating.rating].color} />}
       {error && (
         <ThemedText type="small" style={{ color: theme.danger }}>
           {error}
@@ -94,14 +106,14 @@ function InstalledCard({ model, isDefault }: { model: InstalledModel; isDefault:
             <View style={styles.loadedTag}>
               <Ionicons name="checkmark-circle" size={18} color={theme.success} />
               <ThemedText type="smallBold" style={{ color: theme.success }}>
-                Loaded
+                {model.api ? 'In use' : 'Loaded'}
               </ThemedText>
             </View>
-            <Button title="Unload" kind="secondary" disabled={generating} onPress={() => engine.unload()} />
+            <Button title={model.api ? 'Stop using' : 'Unload'} kind="secondary" disabled={generating} onPress={() => engine.unload()} />
           </>
         ) : (
           <Button
-            title={loading ? 'Loading…' : 'Load model'}
+            title={loading ? 'Loading…' : model.api ? 'Use this model' : 'Load model'}
             icon="flash-outline"
             loading={loading}
             disabled={!!loadingModelId || generating}
@@ -212,7 +224,7 @@ export default function ModelsScreen() {
         {models.length === 0 && (
           <Banner
             color="accent"
-            text="Models run entirely on your phone: your chats never leave it. Start with a recommended model below."
+            text="Models you download run entirely on your phone: chats with them never leave it. Start with a recommended model below."
           />
         )}
 
@@ -241,6 +253,22 @@ export default function ModelsScreen() {
         </ThemedText>
         <View style={styles.importRow}>
           <Button title="Import a .litertlm file" kind="secondary" icon="folder-open-outline" loading={importing} onPress={onImport} />
+        </View>
+
+        <ThemedText type="smallBold" style={[styles.section, { color: theme.textSecondary }]}>
+          Cloud, or your own computer
+        </ThemedText>
+        <ThemedText type="small" style={[styles.device, { color: theme.textSecondary }]}>
+          Use a bigger model through an API: OpenRouter, OpenAI and others, or LM Studio or Ollama on a computer nearby. Chats with
+          it are sent there.
+        </ThemedText>
+        <View style={styles.importRow}>
+          <Button
+            title="Connect a model"
+            kind="secondary"
+            icon="cloud-outline"
+            onPress={() => router.push({ pathname: '/api-model/[id]', params: { id: 'new' } })}
+          />
         </View>
       </ScrollView>
     </View>

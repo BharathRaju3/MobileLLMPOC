@@ -96,9 +96,13 @@ COPY . .
 # Generate the native project from app.json + config plugins (android/ is never
 # copied in; see .dockerignore). The Gradle settings (arm64-v8a only, heap,
 # download retries) come from plugins/with-android-build.js, shared with EAS.
-# Only the Gradle download source below is specific to this Docker build.
+# Specific to this Docker build: the Gradle download source, and sdkDownload=false,
+# which stops the build with a clear error if a module wants an SDK part the
+# toolchain doesn't have. Otherwise Gradle silently downloads it every time
+# (a second NDK added 2.3 GB per build).
 RUN npx expo prebuild --platform android --clean --no-install \
  && grep -q '^reactNativeArchitectures=arm64-v8a$' android/gradle.properties \
+ && printf '\nandroid.builder.sdkDownload=false\n' >> android/gradle.properties \
  && WRAPPER=android/gradle/wrapper/gradle-wrapper.properties \
  && DIST=$(sed -n 's#^distributionUrl=.*/##p' $WRAPPER) \
  && SHA=$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/${DIST}.sha256") \

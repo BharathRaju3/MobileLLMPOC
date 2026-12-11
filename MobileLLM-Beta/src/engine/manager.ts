@@ -3,12 +3,14 @@
  * time) and knows which conversation the engine currently holds, so switching
  * chats, regenerating or stopping re-seeds the context only when needed.
  */
-import type { ChatMessage, ConversationSetup, GenerationResult, LLMEngine, LoadResult } from './types';
+import type { ApiConfig, ChatMessage, ConversationSetup, GenerationResult, LLMEngine, LoadResult } from './types';
 
 export interface LoadableModel {
   id: string;
   name: string;
   filePath: string;
+  /** Set when the model is behind an API instead of in a file. */
+  api?: ApiConfig | null;
 }
 
 export interface EngineState {
@@ -36,9 +38,20 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   loadError: null,
 };
 
+/** A message the way the model reads it. */
+export const withReminderText = (message: string, reminder: string | undefined) =>
+  reminder ? `${message}\n\n[${reminder}]` : message;
+
 function sameTranscript(a: ChatMessage[], b: ChatMessage[]): boolean {
   return a.length === b.length && a.every((m, i) => m.role === b[i].role && m.content === b[i].content);
 }
+
+/**
+ * Cancelling blocks JavaScript until the native engine lets go, up to a second
+ * while it reads a long chat. This gives the app time to save the reply and
+ * show that it stopped (measured on a POCO F7).
+ */
+const CANCEL_DELAY_MS = 150;
 
 export class EngineManager {
   private state: EngineState = INITIAL_ENGINE_STATE;
@@ -84,7 +97,7 @@ export class EngineManager {
       this.held = null;
       this.set({ loadingModelId: model.id, loadedModelId: null, backend: null, contextTokens: null, loadError: null });
       try {
-        const result = await this.engine.load(model.filePath, { maxContextTokens: wanted });
+        const result = await this.engine.load(model.filePath, { maxContextTokens: wanted, api: model.api });
         this.loadedWith = wanted;
         console.log(`[perf] model_load_ms=${result.loadMs} backend=${result.backend} context=${result.contextTokens} model=${model.id}`);
         this.set({ loadingModelId: null, loadedModelId: model.id, backend: result.backend, contextTokens: result.contextTokens });
@@ -149,14 +162,14 @@ export class EngineManager {
       let active = true;
       const onAbort = () => {
         this.set({ stopping: true });
-        // Cancelling can block for a moment: let the screen update first.
         setTimeout(() => {
           if (active) this.stop();
-        }, 0);
+        }, CANCEL_DELAY_MS);
       };
       signal?.addEventListener('abort', onAbort);
       try {
-        const result = await this.engine.send(prompt, (token) => {
+        // `held` keeps the bare message: the reminder must not make the next request look like another conversation.
+        const result = await this.engine.send(withReminderText(prompt, setup?.reminder), (token) => {
           if (signal?.aborted) return;
           written += token;
           onToken(token);

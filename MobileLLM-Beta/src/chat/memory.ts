@@ -51,8 +51,24 @@ export function estimateTokens(text: string): number {
   return Math.ceil(latin / 3.5 + other);
 }
 
+/** From here on, warn that the chat memory is nearly full (PRD: 80 %). */
+export const NEARLY_FULL = 0.8;
+/** From here on, offer to summarise: early enough that nothing has been forgotten yet. */
+export const SUMMARISE_AT = 0.7;
+
+/**
+ * Whether a reply probably ended because it hit the length limit. The engine
+ * doesn't say, so this goes by how much was written and whether it ends like a
+ * finished text. `pieces`: how many times the engine sent text.
+ */
+export function looksCut(text: string, pieces: number): boolean {
+  if (pieces >= REPLY_TOKENS - 2) return true;
+  const finished = /[.!?…:;"'”’»)\]}*_`~|。！？」』]\s*$/.test(text);
+  return !finished && estimateTokens(text) >= REPLY_TOKENS * 0.8;
+}
+
 /** Role markers around each message. */
-const MESSAGE_OVERHEAD = 5;
+export const MESSAGE_OVERHEAD = 5;
 
 export interface FittedHistory {
   history: ChatMessage[];

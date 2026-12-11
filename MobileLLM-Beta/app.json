@@ -54,7 +54,14 @@
           "useSQLCipher": true
         }
       ],
-      "expo-build-properties",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
       "react-native-litert-lm",
       [
         "expo-image-picker",

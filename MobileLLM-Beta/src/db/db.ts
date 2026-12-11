@@ -12,4 +12,46 @@ export interface Db {
   withTransactionAsync(task: () => Promise<void>): Promise<void>;
 }
 
+/**
+ * expo-sqlite now and then loses the statement object it just made, before the
+ * SQL runs (seen once on a POCO F7, at startup). It says nothing about the data.
+ */
+export const isLostStatement = (e: unknown): boolean =>
+  e instanceof Error && e.message.includes('prepareAsync') && e.message.includes('SharedObject');
+
+/** Try a query again after a lost statement. Safe for writes too: nothing has run yet. */
+export async function retryLost<T>(query: () => Promise<T>): Promise<T> {
+  for (let retries = 3; ; retries--) {
+    try {
+      return await query();
+    } catch (e) {
+      if (!retries || !isLostStatement(e)) throw e;
+      console.warn('[db] lost statement, trying again');
+    }
+  }
+}
+
+/**
+ * What the app uses: queries retry a lost statement, and transactions wait for each other.
+ *
+ * Transactions run one at a time because they share one connection, so a second one
+ * that starts early fails ("cannot start a transaction within a transaction"),
+ * and expo-sqlite's rollback of it would undo the first one's work too.
+ * A transaction must not start another: it would wait for itself.
+ */
+export function reliable(db: Db): Db {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    execAsync: (source) => db.execAsync(source),
+    runAsync: (source, params) => retryLost(() => db.runAsync(source, params)),
+    getAllAsync: (source, params) => retryLost(() => db.getAllAsync(source, params)),
+    getFirstAsync: (source, params) => retryLost(() => db.getFirstAsync(source, params)),
+    withTransactionAsync: (task) => {
+      const run = last.then(() => db.withTransactionAsync(task));
+      last = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
+
 export const DB_NAME = 'mobilellm.db';

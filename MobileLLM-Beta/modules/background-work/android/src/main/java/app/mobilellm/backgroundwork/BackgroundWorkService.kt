@@ -71,6 +71,7 @@ class BackgroundWorkService : Service() {
     return builder
       .setSmallIcon(android.R.drawable.stat_notify_chat)
       .setContentTitle(title)
+      .setContentText("Closing the app may stop it.")
       .setContentIntent(open)
       .setOngoing(true)
       .build()

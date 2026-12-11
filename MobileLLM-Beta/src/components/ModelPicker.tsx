@@ -1,29 +1,33 @@
 /**
  * "Selected Model …" button from Project_Docs/Beta/UI_UX/Untitled drawing.jpg,
- * opening a list of installed models. With none installed it leads to the
- * Models tab instead.
+ * opening a list of the user's models. With none it leads to the Models tab
+ * instead. A model that isn't on the phone always shows a cloud or network icon.
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
+import PickerButton from '@/components/PickerButton';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import type { IconName } from '@/components/ui';
+import { apiHost, isLocalApi } from '@/engine/api';
 import { useTheme } from '@/hooks/use-theme';
 import { formatBytes } from '@/models/compatibility';
 import { useLibrary } from '@/state/library';
+import type { InstalledModel } from '@/types/ChatTypes';
 
-export default function ModelPicker({
-  selectedId,
-  onSelect,
-}: {
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-}) {
+export const modelIcon = (m: InstalledModel | null | undefined): IconName =>
+  !m?.api ? 'hardware-chip-outline' : isLocalApi(m.api) ? 'wifi-outline' : 'cloud-outline';
+
+/** Where a model runs, and for one on the phone its size. */
+export const modelDetails = (m: InstalledModel): string =>
+  m.api
+    ? `${isLocalApi(m.api) ? 'Your network' : 'Cloud'} · ${apiHost(m.api)}`
+    : `${formatBytes(m.sizeBytes)} · ${m.source === 'imported' ? 'Imported' : 'Downloaded'}`;
+
+export default function ModelPicker({ selectedId, onSelect }: { selectedId: string | null; onSelect: (id: string) => void }) {
   const theme = useTheme();
   const models = useLibrary((s) => s.models);
-  const [open, setOpen] = useState(false);
   const selected = models.find((m) => m.id === selectedId);
 
   if (models.length === 0) {
@@ -31,7 +35,7 @@ export default function ModelPicker({
       <Pressable
         accessibilityRole="button"
         onPress={() => router.navigate('/models')}
-        style={[styles.trigger, { borderColor: theme.accent }]}>
+        style={[styles.empty, { borderColor: theme.accent }]}>
         <Ionicons name="download-outline" size={16} color={theme.accent} />
         <ThemedText type="smallBold" style={{ color: theme.accent }}>
           Get a model first
@@ -41,54 +45,25 @@ export default function ModelPicker({
   }
 
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Model: ${selected?.name ?? 'none'}. Change model`}
-        onPress={() => setOpen(true)}
-        style={[styles.trigger, { borderColor: theme.border }]}>
-        <Ionicons name="hardware-chip-outline" size={16} color={theme.textSecondary} />
-        <ThemedText type="small" numberOfLines={1} style={{ color: theme.text, flexShrink: 1 }}>
-          {selected?.name ?? 'Choose a model'}
-        </ThemedText>
-        <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
-      </Pressable>
-
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
-          <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <ThemedText type="smallBold" style={[styles.sheetTitle, { color: theme.textSecondary }]}>
-              Chat with
-            </ThemedText>
-            <ScrollView>
-              {models.map((m) => (
-                <Pressable
-                  key={m.id}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    onSelect(m.id);
-                    setOpen(false);
-                  }}
-                  style={({ pressed }) => [styles.item, pressed && { backgroundColor: theme.backgroundSelected }]}>
-                  <View style={{ flex: 1 }}>
-                    <ThemedText>{m.name}</ThemedText>
-                    <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                      {formatBytes(m.sizeBytes)} · {m.source === 'imported' ? 'Imported' : 'Downloaded'}
-                    </ThemedText>
-                  </View>
-                  {m.id === selectedId && <Ionicons name="checkmark" size={20} color={theme.accent} />}
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        </Pressable>
-      </Modal>
-    </>
+    <PickerButton
+      left={<Ionicons name={modelIcon(selected)} size={16} color={theme.textSecondary} />}
+      label={selected?.name ?? 'Choose a model'}
+      accessibilityLabel={`Model: ${selected?.name ?? 'none'}. Change model`}
+      title="Model"
+      options={models.map((m) => ({
+        id: m.id,
+        title: m.name,
+        subtitle: modelDetails(m),
+        left: <Ionicons name={modelIcon(m)} size={22} color={theme.textSecondary} />,
+      }))}
+      selectedId={selectedId}
+      onSelect={onSelect}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  trigger: {
+  empty: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -98,8 +73,4 @@ const styles = StyleSheet.create({
     minHeight: 36,
     maxWidth: 170,
   },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: Spacing.four },
-  sheet: { borderRadius: Spacing.three, paddingVertical: Spacing.two, maxHeight: '70%' },
-  sheetTitle: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
-  item: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: Spacing.three, gap: Spacing.two },
 });
