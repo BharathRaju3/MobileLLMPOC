@@ -7,7 +7,17 @@
 Run LLMs entirely on your phone. Expo (SDK 55, React Native 0.83) app with
 on-device inference by [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
 through [`react-native-litert-lm`](https://www.npmjs.com/package/react-native-litert-lm).
-Current state: **Android POC** (arm64, Android 12+). Requirements live in `../Project_Docs`.
+Current state: **V1, the alpha, finished** (Android, arm64, Android 12+). Work continues in
+the beta (V2). Requirements as of this version live in [`../Project_Docs/Alpha`](../Project_Docs/Alpha).
+
+## New since the POC
+
+- **Characters and personas**: who the model plays and who you are, with pictures.
+- **Chat settings**: creativity, top-k, top-p and reply length, with presets, per chat or for the whole app.
+- **Instructions for a chat** (its own system prompt).
+- **Themes**: System, Light, Dark and Midnight, accent colours, and a colour per chat.
+- **Encrypted storage**: SQLCipher (AES-256), with the key in the Android Keystore.
+- **Mobile-data warning** before a model download.
 
 ## Build and run
 
@@ -113,15 +123,20 @@ src/
   app/                    screens (expo-router)
     _layout.tsx           boot: open DB, reconcile model files, load library
     (tabs)/index.tsx      My Chats: "start a new chat" box + model picker, then past chats
+    (tabs)/characters.tsx Characters, and the way to My personas
     (tabs)/models.tsx     Models: installed (load/unload/delete), catalog download, import
     chat/[id].tsx         a conversation
+    chat-settings/[id].tsx  one chat's character, persona, colour, instructions and settings
+    character/[id].tsx    create or edit a character or persona
+    personas.tsx          My personas
+    settings.tsx          appearance, chat defaults, privacy
   engine/
     types.ts              LLMEngine interface: the only thing the app knows about inference
     litert.ts             LiteRT-LM implementation (backend choice, CPU fallback, error messages)
     mock.ts               test implementation
     manager.ts            the one engine: queue (one load/generation at a time), context tracking
   chat/generate.ts        generate() + respond / regenerate / continueReply / retry
-  db/                     SQLite: schema + migrations, repo.ts holds all SQL
+  db/                     encrypted SQLite (SQLCipher): schema + migrations, repo.ts holds all SQL
   models/                 catalog, compatibility + storage rules, download/import/delete
   state/                  zustand stores: engine status, library (chats/models), open chat
   components/             ChatArea, Chatbubble, ChatBox, ModelPicker, ui (buttons, banners)
@@ -153,9 +168,20 @@ __tests__/                unit tests
   interruptions. Imports are inspected and rejected unless they are a chat model.
 - **Privacy.** Logs carry timings only (`[perf] ttft_ms=… tps=…`), never chat text.
 
-## Not in this POC yet
+## Known bugs
 
-Prompt templates, onboarding, mascot, ads/payments, chat settings (system prompt,
-temperature), encryption at rest, branching, PDF export, markdown rendering,
-auto-titling by the model (titles come from the first message), pausing a
+Fixed in the beta, not here:
+
+- Retry after a failed "Continue" erases the partial reply.
+- Stop does nothing while the model is still loading.
+- Leaving a chat mid-reply, opening another and coming back loses the Stop button.
+- If Android refuses to keep the screen on, the chat stays "busy".
+- A chat longer than the model's memory (4096 tokens) can't continue.
+
+See also [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
+## Not in the alpha
+
+Prompt templates, onboarding, mascot, ads/payments, branching, PDF export, markdown
+rendering, auto-titling by the model (titles come from the first message), pausing a
 download (LiteRT's downloader has no pause; resume works), and the iOS build.
