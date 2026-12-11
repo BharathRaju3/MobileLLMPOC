@@ -11,11 +11,18 @@ Tried since, on the POCO F7: importing characters (one from SillyTavern, and the
 V3 picture in `Imports`) and a SillyTavern lorebook, refusing
 bad files, and exporting a character as a picture. All worked.
 
-New since that test, and not on a phone yet: text formatting, the app lock, hiding
-chats in the recent apps, backup and restore, opening on the last chat, model
-names, branch links, card reminders, secondary keywords and database version 6.
-For backups, the tests cover the copying but not the encryption: that is
-SQLCipher's, and only runs on a phone.
+Tested on 12 December, and worked: backup and restore, the app lock, hiding chats in
+the recent apps, a reply going on behind the lock screen, text formatting, branch
+links, opening on the last chat, card reminders, and the upgrade to database version 6.
+
+Still to try: secondary keywords, the model name on replies, and two changes made after
+that test:
+
+- A line like "* She sighs.*" was shown as a list item with a `*` at the end. It is now
+  shown as an action. Found by trying such lines in the code, not from the message that
+  showed it, so check that message again. A star that has no partner is still shown: the
+  app never leaves out what the model wrote.
+- Opening on the last chat is now off until it is turned on in Settings.
 
 Three fixes for things seen in that test also still need a look on the phone:
 

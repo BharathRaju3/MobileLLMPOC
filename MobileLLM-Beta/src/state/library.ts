@@ -54,7 +54,7 @@ interface LibraryState {
   summaries: SummaryMode;
   /** The chat last opened, if it still exists. */
   lastChatId: string | null;
-  /** Open the app on that chat. */
+  /** Open the app on that chat. Off until asked for: someone else may be looking. */
   resume: boolean;
   /** The first-run guide was finished or skipped. */
   onboarded: boolean;
@@ -113,7 +113,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   systemPromptId: BUILTIN_SYSTEM_PROMPT_ID,
   summaries: 'ask',
   lastChatId: null,
-  resume: true,
+  resume: false,
   onboarded: true,
 
   refresh: async () => {
@@ -129,7 +129,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       repo.getDefaultSettings(db),
       repo.getPref(db, repo.PREF_CONTEXT),
     ]);
-    const [scenarios, systemPrompts, prompts, lorebooks, scenario, systemPrompt, summaries, onboarded, lastChat, startOnList] = await Promise.all([
+    const [scenarios, systemPrompts, prompts, lorebooks, scenario, systemPrompt, summaries, onboarded, lastChat, resume] = await Promise.all([
       rp.listTexts(db, 'scenarios'),
       rp.listTexts(db, 'system_prompts'),
       rp.listTexts(db, 'prompts'),
@@ -139,7 +139,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       repo.getPref(db, repo.PREF_SUMMARIES),
       repo.getPref(db, repo.PREF_ONBOARDED),
       repo.getPref(db, repo.PREF_LAST_CHAT),
-      repo.getPref(db, repo.PREF_START_ON_LIST),
+      repo.getPref(db, repo.PREF_RESUME),
     ]);
     const contextChoice = parseContextChoice(context);
     engine.setContextTokens(contextSize(contextChoice));
@@ -166,7 +166,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       systemPromptId: systemPrompts.some((s) => s.id === systemPrompt) ? systemPrompt! : BUILTIN_SYSTEM_PROMPT_ID,
       summaries: summaries === 'auto' || summaries === 'off' ? summaries : 'ask',
       lastChatId: chats.some((c) => c.id === lastChat) ? lastChat : null,
-      resume: startOnList === null,
+      resume: resume === '1',
       // Someone who already has chats or models doesn't need the guide.
       onboarded: onboarded !== null || chats.length > 0 || models.length > 0,
     });
@@ -251,7 +251,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   setResume: async (resume) => {
     set({ resume });
-    await repo.setPref(await getDb(), repo.PREF_START_ON_LIST, resume ? null : '1');
+    await repo.setPref(await getDb(), repo.PREF_RESUME, resume ? '1' : null);
   },
 
   finishOnboarding: async () => {

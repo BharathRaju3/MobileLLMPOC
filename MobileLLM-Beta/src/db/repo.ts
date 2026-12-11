@@ -775,7 +775,7 @@ export const PREF_HIDE_IN_RECENTS = 'hide_in_recents';
 /** The chat last opened. */
 export const PREF_LAST_CHAT = 'last_chat_id';
 /** Set: the app opens on the chat list, not on the last chat. */
-export const PREF_START_ON_LIST = 'start_on_list';
+export const PREF_RESUME = 'resume_last_chat';
 /** Set once the first-run guide was finished or skipped. */
 export const PREF_ONBOARDED = 'onboarded';
 

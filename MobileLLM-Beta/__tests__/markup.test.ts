@@ -57,10 +57,27 @@ it('splits a message into blocks', () => {
   expect(parseBlocks(' \n\n')).toEqual([]);
 });
 
+it('shows an action with a space after its first star as an action', () => {
+  expect(parseBlocks('* She sighs.*\nHello.\n* She leaves*')).toEqual([
+    { type: 'text', text: '*She sighs.*' },
+    { type: 'text', text: 'Hello.' },
+    { type: 'text', text: '*She leaves*' },
+  ]);
+  expect(spans('*She sighs.*')).toEqual(['i:She sighs.']);
+});
+
+it('keeps a star without a partner, and lists as lists', () => {
+  for (const text of ['**Title:** It ends.*', '*She sighs.*', '**Title:** *It ends.*', 'so.\\*', '`a.*`', 'It ends. *', 'five stars *****', '2*3', 'one']) {
+    expect(parseBlocks(`* ${text}`)).toEqual([{ type: 'item', marker: '•', depth: 0, text }]);
+  }
+  expect(parseBlocks('- It ends.*')).toEqual([{ type: 'item', marker: '•', depth: 0, text: 'It ends.*' }]);
+  expect(plainText('* **Title:** It ends.*')).toBe('Title: It ends.*');
+});
+
 it('loses no words and stays fast on hostile text', () => {
   expect(plainText('# A\n\n*b* **c**\n- d')).toBe('A\nb c\nd');
   const started = Date.now();
-  for (const piece of ['*a ', '**a *b ', '`', '` `` ', '***a', '_a* ', '[', '\\', '*a* ', '> ', '~~a ']) {
+  for (const piece of ['*a ', '**a *b ', '`', '` `` ', '***a', '_a* ', '[', '\\', '*a* ', '> ', '~~a ', '* *a.*\n', '* a.* *b.*']) {
     parseBlocks(piece.repeat(3000)).forEach((b) => b.type !== 'rule' && parseSpans(b.text, true));
   }
   expect(Date.now() - started).toBeLessThan(2000);

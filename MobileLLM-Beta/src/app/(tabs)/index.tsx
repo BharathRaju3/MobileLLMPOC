@@ -113,7 +113,7 @@ export default function ChatsScreen() {
 
 let started = false;
 
-/** When the app opens, go on to the chat that was open last (PRD 35). "Back" leads to the list. */
+/** If the user turned it on: when the app opens, go on to the chat that was open last (PRD 35). "Back" leads to the list. */
 function useResume() {
   useFocusEffect(
     useCallback(() => {

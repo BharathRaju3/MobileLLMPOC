@@ -211,7 +211,10 @@ it('opens on the last chat, once, and "Back" stays on the list', async () => {
   const w = await world();
   await useLibrary.getState().setLastChat(w.chat.id);
   await useLibrary.getState().refresh();
-  expect(useLibrary.getState()).toMatchObject({ lastChatId: w.chat.id, resume: true });
+  expect(useLibrary.getState()).toMatchObject({ lastChatId: w.chat.id, resume: false }); // off by default
+  await useLibrary.getState().setResume(true);
+  await useLibrary.getState().refresh();
+  expect(useLibrary.getState().resume).toBe(true);
   await show(SCREENS.home);
   expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/chat/[id]', params: { id: w.chat.id } });
   expect(words()).toContain('Last opened');

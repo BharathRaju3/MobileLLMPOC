@@ -23,11 +23,20 @@ const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(\S.*)$/;
 
+/**
+ * "* She sighs.*": an action with a space after its first star, not a list item.
+ * Only when those two are the line's only stars. A star without a partner is
+ * shown as it was written: what the model wrote is never left out.
+ */
+const SPACED_ACTION = /^[^*]*[^\s*\\]\*$/;
+
 export function parseBlocks(source: string): Block[] {
   const blocks: Block[] = [];
   /** Lines that follow directly belong to this block. */
   let open: Extract<Block, { text: string }> | null = null;
   let code: { type: 'code'; text: string } | null = null;
+  /** List items that began with a star, at the start of the line. */
+  const starred = new Set<Block>();
   const add = <B extends Block>(block: B): B => {
     blocks.push(block);
     return block;
@@ -63,13 +72,16 @@ export function parseBlocks(source: string): Block[] {
       const marker = /\d/.test(item[2]) ? item[2] : '•';
       const depth = Math.min(3, Math.floor(item[1].replace(/\t/g, '  ').length / 2));
       open = add({ type: 'item', marker, depth, text: item[3] });
+      if (item[2] === '*' && depth === 0) starred.add(open);
     } else if (open?.type === 'text' || (open?.type === 'item' && /^\s{2,}/.test(line))) {
       open.text += `\n${open.type === 'item' ? line.trim() : line}`;
     } else {
       open = add({ type: 'text', text: line });
     }
   }
-  return blocks;
+  return blocks.map((b) =>
+    b.type === 'item' && starred.has(b) && SPACED_ACTION.test(b.text.trimEnd()) ? { type: 'text', text: `*${b.text.trimEnd()}` } : b,
+  );
 }
 
 const isSpace = (ch: string | undefined) => ch === undefined || /\s/.test(ch);

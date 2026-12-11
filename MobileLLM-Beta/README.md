@@ -45,7 +45,7 @@ Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](
   screenshots too.
 - **Backup and restore**: everything in one file, encrypted with a password of yours. API keys and
   models are left out. A forgotten password can't be recovered.
-- **Opens on the last chat** (can be turned off), shows which model wrote a reply, and links a
+- **Opens on the last chat** if you turn that on in Settings (off by default, so a chat isn't shown by accident), shows which model wrote a reply, and links a
   branch to the chat it came from.
 - **Card reminders** (post-history instructions) and **secondary keywords** in lorebooks.
 
@@ -257,7 +257,7 @@ __tests__/                unit tests; screens.test.tsx renders every screen with
 
 ## Not built yet
 
-Serving the model as an API to other apps, image and voice input, PDF export, markdown,
+Serving the model as an API to other apps, image and voice input, PDF export, HTML cards,
 search inside a chat, live performance figures, mascot, background downloads, ads and
 payments, the web app and the iOS build. The
 [PRD](../Project_Docs/Beta/PRD.xlsx) has the status of every story.

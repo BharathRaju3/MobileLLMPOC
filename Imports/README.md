@@ -7,4 +7,6 @@
 | Brackwater lorebook - V3.json | Lorebook in the V3 format | Written for this project |
 | Should fail - *.* | A picture without a character, and broken JSON: the app must refuse both | Written for this project |
 
-Files exported by the app go in `../Exports`.
+Only use files written for this project or under a clear open-source licence, also for tests,
+references and dummy data. Note the source and licence in the table, and credit it in the
+[main README](../README.md#credits).
