@@ -355,6 +355,9 @@ it('tries a query again when expo-sqlite loses its statement, and only then', as
   const runAsync = jest.fn().mockRejectedValueOnce(lost).mockResolvedValueOnce({ changes: 1 });
   expect(await reliable({ ...rawMemoryDb(), runAsync }).runAsync('x', [])).toEqual({ changes: 1 });
   expect(runAsync).toHaveBeenCalledTimes(2);
+  const released = new Error("Call to function 'NativeDatabase.prepareAsync' has been rejected.\n→ Caused by: The 2nd argument cannot be cast to type expo.modules.sqlite.NativeStatement (received class java.lang.Integer)\n→ Caused by: Cannot use shared object that was already released");
+  const later = jest.fn().mockRejectedValueOnce(released).mockResolvedValueOnce({ changes: 1 });
+  expect(await reliable({ ...rawMemoryDb(), runAsync: later }).runAsync('x', [])).toEqual({ changes: 1 });
   const always = jest.fn().mockRejectedValue(lost);
   await expect(reliable({ ...rawMemoryDb(), runAsync: always }).runAsync('x', [])).rejects.toBe(lost);
   expect(always).toHaveBeenCalledTimes(4);

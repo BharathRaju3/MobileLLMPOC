@@ -15,24 +15,34 @@ Tested on 12 December, and worked: backup and restore, the app lock, hiding chat
 the recent apps, a reply going on behind the lock screen, text formatting, branch
 links, opening on the last chat, card reminders, and the upgrade to database version 6.
 
-Still to try: secondary keywords, the model name on replies, and two changes made after
-that test:
+Tested later that day with the next build, and worked:
+
+- The upgrade to database version 7, installed over the old app: all chats, characters and the model stayed.
+- HTML in a message and in creator notes: height, fold-outs, links (they ask first), no scripts, and no
+  pictures from the internet without a tap. Loading such a picture was not tried.
+- Replying by swipe, the quote, and jumping to the original; search in a chat; jump to top in a long chat.
+- The chat list, a suggested name, and the model name on replies.
+- The floating picture: move, resize, close. Double tap on the name, and Back.
+- A chat as PDF, and two chats as PDFs in a ZIP. Selecting and deleting messages. Three characters
+  selected, exported as a ZIP, deleted, and imported again.
+- Share a model, over USB: plain and streamed answers, with the home screen in front, hanging up in the
+  middle, a length limit, a wrong key, a new key, and stopping.
+- Opening on the last chat is off until it is turned on in Settings.
+
+That test found two problems. Both are fixed in the build of 12 December, 02:00, which is on the phone
+and starts without errors. The fixes themselves were not tried there yet:
+
+- Expo lost a database statement again (see "couldn't open its storage" below). An import said it
+  failed although the character was saved, so trying again made a second one.
+- After scrolling up, for example to reply to an old message, sending didn't go to the new message.
+
+Still to try: secondary keywords, several lorebooks at once, editing an author, sharing a model with the
+screen off, over Wi-Fi and from another app on the phone, and this change:
 
 - A line like "* She sighs.*" was shown as a list item with a `*` at the end. It is now
   shown as an action. Found by trying such lines in the code, not from the message that
   showed it, so check that message again. A star that has no partner is still shown: the
   app never leaves out what the model wrote.
-- Opening on the last chat is now off until it is turned on in Settings.
-
-The newest features have never run on a phone. Look at these first, because tests can't show them:
-
-- HTML messages and creator notes: their height, scrolling past them, tapping links and pictures.
-- Swiping a message to reply, next to scrolling and selecting text.
-- Moving and resizing the floating picture, and how the chat's title bar fits.
-- Jumping to an old message from a quote or a search result in a long chat.
-- Saving a PDF and a ZIP, and importing that ZIP.
-- Share a model: from another app on the phone, over Wi-Fi, and with the screen off.
-- The upgrade to database version 7, with real chats.
 
 Three fixes for things seen in that test also still need a look on the phone:
 
@@ -99,10 +109,15 @@ chat memory is put in the system prompt instead, where it counts once.
 
 ## "MobileLLM couldn't open its storage" in the test build of 11 December
 
-Seen once on the POCO F7, on the first start after the update, which happened
-while the phone was locked; 29 cold starts after it were fine. expo-sqlite lost a
-statement object before its SQL ran (`SharedObject ... doesn't contain valid id`).
-Why is not known. The chats are fine: close the app and open it again.
+Seen on the POCO F7 on the first start after an update, and on 12 December during an
+import. expo-sqlite lost a statement object before its SQL ran (`SharedObject ... doesn't
+contain valid id`, or `Cannot use shared object that was already released`). The chats are
+fine: close the app and open it again.
+
+The likely cause is in expo-modules-core 55.0.27: `SharedObjectRegistry.toNativeObject` reads
+its list of objects without the lock that adding and removing use, so it can miss one that is
+there. `patches/expo-modules-core+55.0.27.patch` adds the lock. It is rare, so only time will
+show that it is gone. When Expo is updated, check whether the patch is still needed.
 
 In that build, the same glitch one step earlier would look like a lost key and
 offer "Erase and start over". Don't tap it. In newer builds such a query

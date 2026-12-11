@@ -5,7 +5,7 @@
  */
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { ComponentType, ReactNode } from 'react';
-import { Alert, type AlertButton } from 'react-native';
+import { Alert, FlatList, type AlertButton } from 'react-native';
 
 import type { Db } from '@/db/db';
 import * as repo from '@/db/repo';
@@ -681,6 +681,23 @@ it('a message replies to another: from its menu or a swipe, quoted above the box
   expect(mockModel.sent.at(-1)).toContain('Welcome aboard, User.');
   await tap('In reply to Mira. Go there');
   expect(useChat.getState().focus).toEqual({ turnId: turns[0].id });
+});
+
+it('sending a message goes to the newest one; deleting the last one stays where it is', async () => {
+  const w = await world();
+  await repo.addTurn(w.db, w.chat.id, 'user', 'One');
+  await show(SCREENS.chat, { id: w.chat.id });
+  const scroll = jest.spyOn(FlatList.prototype, 'scrollToOffset').mockImplementation(() => {});
+  await type('Message', 'Two');
+  await tap('Send message');
+  expect(scroll).toHaveBeenCalledWith({ offset: 0, animated: true });
+  scroll.mockClear();
+  await act(async () => {
+    const mine = useChat.getState().turns.findLast((t) => t.role === 'user')!;
+    useChat.setState({ turns: useChat.getState().turns.filter((t) => t.id !== mine.id) });
+  });
+  expect(scroll).not.toHaveBeenCalled();
+  scroll.mockRestore();
 });
 
 it('search in a chat steps through the matches, newest first', async () => {

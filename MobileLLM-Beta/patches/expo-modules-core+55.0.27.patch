@@ -1,0 +1,24 @@
+diff --git a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
+index 52ec91c..508bca4 100644
+--- a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
++++ b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
+@@ -93,7 +93,9 @@ class SharedObjectRegistry(runtime: Runtime) {
+     }
+   }
+ 
+-  internal fun toNativeObject(id: SharedObjectId): SharedObject {
++  // Locked like every other use of the map: without it, a read while another
++  // thread adds or removes an object can miss one that is there.
++  internal fun toNativeObject(id: SharedObjectId): SharedObject = synchronized(this) {
+     val native = pairs[id.ensureWasNotRelease()]?.first
+     return native ?: throw InvalidSharedObjectIdException()
+   }
+@@ -110,7 +112,7 @@ class SharedObjectRegistry(runtime: Runtime) {
+     }
+ 
+     val id = SharedObjectId(js.getProperty(sharedObjectIdPropertyName).getInt())
+-    return pairs[id]?.first
++    return toNativeObjectOrNull(id)
+   }
+ 
+   internal fun toJavaScriptObjectOrNull(native: SharedObject): JavaScriptObject? {

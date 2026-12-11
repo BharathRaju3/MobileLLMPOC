@@ -39,6 +39,17 @@ export default function ChatArea() {
     pending.timers = JUMP_STEPS_MS.map((ms) => setTimeout(() => list.current?.scrollToEnd({ animated: false }), ms));
   };
 
+  // A message just sent is what the user wants to see next, also after scrolling up to reply to an old one.
+  const sentId = turns.findLast((t) => t.role === 'user')?.id;
+  const count = turns.length;
+  const seen = useRef({ sentId, count });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { sentId, count };
+    // Deleting the last message also makes another one the last.
+    if (sentId && sentId !== before.sentId && count > before.count) list.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [sentId, count]);
+
   useEffect(() => {
     if (!focus) return;
     const step = () => {

@@ -30,6 +30,8 @@ Checked on a phone (POCO F7):
   models are left out. A forgotten password can't be recovered.
 - **Branches** link to the chat they came from.
 - **Card reminders** (post-history instructions).
+- **The features of 12 December**, from selecting several items to the double tap on a name. The list is
+  below; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) says which parts of them are still to try.
 
 Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)):
 
@@ -49,6 +51,9 @@ Built and covered by tests, but not tried on a phone yet (see [KNOWN_ISSUES.md](
 - **Opens on the last chat** if you turn that on in Settings (off by default, so a chat isn't
   shown by accident), and shows which model wrote a reply.
 - **Secondary keywords** in lorebooks.
+
+New on 12 December, and tried on the phone except for some parts:
+
 - **Select several** items with a long press (messages: "Select messages" in a message's … menu) to
   delete them, or to export chats, characters and lorebooks. Several become one ZIP file, and the
   app can import a ZIP of characters or lorebooks.

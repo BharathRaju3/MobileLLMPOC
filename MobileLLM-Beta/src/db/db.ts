@@ -13,11 +13,12 @@ export interface Db {
 }
 
 /**
- * expo-sqlite now and then loses the statement object it just made, before the
- * SQL runs (seen once on a POCO F7, at startup). It says nothing about the data.
+ * Expo could lose the statement object just made, before the SQL runs (seen twice on
+ * a POCO F7, with two different messages). It says nothing about the data.
+ * patches/expo-modules-core fixes the cause; this stays in case it isn't the only one.
  */
 export const isLostStatement = (e: unknown): boolean =>
-  e instanceof Error && e.message.includes('prepareAsync') && e.message.includes('SharedObject');
+  e instanceof Error && e.message.includes('prepareAsync') && /shared ?object/i.test(e.message);
 
 /** Try a query again after a lost statement. Safe for writes too: nothing has run yet. */
 export async function retryLost<T>(query: () => Promise<T>): Promise<T> {
