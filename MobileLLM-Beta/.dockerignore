@@ -1,0 +1,10 @@
+node_modules
+android
+ios
+dist
+.expo
+.git
+.vscode
+*.apk
+*.log
+coverage

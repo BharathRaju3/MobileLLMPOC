@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5AB0FF"/>
+      <stop offset="1" stop-color="#2E6BE6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512) scale(0.6) translate(-512 -530)">
+<!-- chat bubble with a tail at the bottom left -->
+  <path d="M232 168 H792 A112 112 0 0 1 904 280 V632 A112 112 0 0 1 792 744 H420 L268 872 Q248 888 248 862 V744 H232 A112 112 0 0 1 120 632 V280 A112 112 0 0 1 232 168 Z" fill="url(#bubble)"/>
+  <!-- the spark: a four-point star, and a small one beside it -->
+  <path d="M496 268 C512 384 548 420 664 456 C548 492 512 528 496 644 C480 528 444 492 328 456 C444 420 480 384 496 268 Z" fill="#FFFFFF"/>
+  <path d="M700 252 C706 296 720 310 764 316 C720 322 706 336 700 380 C694 336 680 322 636 316 C680 310 694 296 700 252 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+</g>
+</svg>

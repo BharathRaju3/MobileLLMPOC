@@ -1,0 +1,296 @@
+diff --git a/node_modules/react-native-litert-lm/android/build.gradle b/node_modules/react-native-litert-lm/android/build.gradle
+index 9e9e021..a9c5b7c 100644
+--- a/node_modules/react-native-litert-lm/android/build.gradle
++++ b/node_modules/react-native-litert-lm/android/build.gradle
+@@ -18,6 +18,11 @@ android {
+     // The app's compileSdk (React Native 0.88 / Expo SDK 58 use 37, and
+     // dependencies built with it require at least that), never below 36.
+     compileSdk Math.max(rootProject.ext.has("compileSdkVersion") ? rootProject.ext.get("compileSdkVersion") as int : 36, 36)
++    // Build with the app's NDK (React Native's), like the other native modules,
++    // instead of the Android Gradle plugin's default: one NDK in the toolchain.
++    if (rootProject.ext.has("ndkVersion")) {
++        ndkVersion rootProject.ext.get("ndkVersion")
++    }
+     
+     defaultConfig {
+         minSdk 26  // LiteRT-LM requires API 26+
+diff --git a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt b/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
+index df247c8..8718928 100644
+--- a/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
++++ b/node_modules/react-native-litert-lm/android/src/main/java/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLM.kt
+@@ -647,8 +647,10 @@ class HybridLiteRTLM : HybridLiteRTLMSpec() {
+         systemPrompt: String?,
+         speculativeDecoding: Boolean?,
+         speculativeDecodingMode: SpeculativeDecodingMode?,
++        samplerJson: String?,
+     ) {
+         val transcript = parseTranscript(historyJson)
++        val sampler = SamplerOverride.parse(samplerJson)
+         val fresh = stateLock.withLock {
+             // A message still generating is cancelled and given up to 2 s to
+             // return, so its last history write lands before the reset below.
+@@ -670,6 +672,7 @@ class HybridLiteRTLM : HybridLiteRTLMSpec() {
+                 transcript = transcript,
+                 systemPromptOverride = systemPrompt,
+                 speculativeDecoding = speculativeDecodingModeOf(speculativeDecodingMode, speculativeDecoding),
++                sampler = sampler,
+             ).also { conversation = it }
+         }
+         // The engine prefills a replayed transcript with the next message, so it
+@@ -1001,6 +1004,7 @@ class HybridLiteRTLM : HybridLiteRTLMSpec() {
+         transcript: List<Message> = emptyList(),
+         systemPromptOverride: String? = null,
+         speculativeDecoding: SpeculativeDecodingMode? = null,
++        sampler: SamplerOverride? = null,
+     ): Conversation {
+         // Map tools. The SDK's tool() adapter requires a {name, description,
+         // parameters} description JSON — parameters alone makes it throw, and
+@@ -1035,9 +1039,12 @@ class HybridLiteRTLM : HybridLiteRTLMSpec() {
+         // GPU backend may fail silently without proper sampler params.
+         val convConfig = ConversationConfig(
+             samplerConfig = SamplerConfig(
+-                topK = topK,
+-                topP = topP.toDouble(),
+-                temperature = temperature.toDouble(),
++                topK = sampler?.topK ?: topK,
++                topP = (sampler?.topP ?: topP.toDouble()).toDouble(),
++                temperature = (sampler?.temperature ?: temperature.toDouble()).toDouble(),
++                // A fresh seed per conversation: the SDK default (0) makes every
++                // regenerate after a conversation reset repeat the same reply.
++                seed = kotlin.random.Random.nextInt(),
+             ),
+             systemInstruction = (systemPromptOverride ?: systemPrompt)
+                 ?.let { Contents.of(Content.Text(it)) },
+@@ -1452,3 +1459,26 @@ internal fun serializeToolCallMarkers(
+ 
+ /** One engine-creation attempt in loadModel()'s fallback chain. */
+ private data class Attempt(val main: Backend, val vision: Backend?, val audio: Backend?)
++
++/**
++ * Per-conversation sampler values from resetConversation()'s samplerJson
++ * ({"temperature":0.7,"topK":40,"topP":0.95}, every key optional). Unset
++ * values keep the ones loadModel() set.
++ */
++internal data class SamplerOverride(val temperature: Double?, val topK: Int?, val topP: Double?) {
++    companion object {
++        fun parse(json: String?): SamplerOverride? {
++            if (json.isNullOrBlank()) return null
++            return try {
++                val o = org.json.JSONObject(json)
++                SamplerOverride(
++                    temperature = if (o.has("temperature")) o.getDouble("temperature").coerceIn(0.0, 2.0) else null,
++                    topK = if (o.has("topK")) o.getInt("topK").coerceIn(1, 1000) else null,
++                    topP = if (o.has("topP")) o.getDouble("topP").coerceIn(0.0, 1.0) else null,
++                )
++            } catch (e: org.json.JSONException) {
++                throw IllegalArgumentException("samplerJson is not valid JSON: ${e.message}", e)
++            }
++        }
++    }
++}
+diff --git a/node_modules/react-native-litert-lm/ios/HybridLiteRTLM.swift b/node_modules/react-native-litert-lm/ios/HybridLiteRTLM.swift
+index ab6c41f..bb84420 100644
+--- a/node_modules/react-native-litert-lm/ios/HybridLiteRTLM.swift
++++ b/node_modules/react-native-litert-lm/ios/HybridLiteRTLM.swift
+@@ -151,7 +151,10 @@ public class HybridLiteRTLM: HybridLiteRTLMSpec_base, HybridLiteRTLMSpec_protoco
+         historyJson: String?,
+         systemPrompt: String?,
+         speculativeDecoding: Bool? = nil,
+-        speculativeDecodingMode: SpeculativeDecodingMode? = nil
++        speculativeDecodingMode: SpeculativeDecodingMode? = nil,
++        // Per-conversation sampler override ({temperature, topK, topP} JSON).
++        // Android only for now; iOS keeps the sampler from loadModel().
++        samplerJson: String? = nil
+     ) throws {
+         // The mode wins over the boolean; unset inherits the engine's.
+         let speculative = SpeculativeDecodingMode.resolve(speculativeDecodingMode, legacy: speculativeDecoding)
+diff --git a/node_modules/react-native-litert-lm/lib/modelFactory.js b/node_modules/react-native-litert-lm/lib/modelFactory.js
+index 50ff5bb..3c40640 100644
+--- a/node_modules/react-native-litert-lm/lib/modelFactory.js
++++ b/node_modules/react-native-litert-lm/lib/modelFactory.js
+@@ -548,7 +548,7 @@ function createLLM(options) {
+                 return (parts, onToken, options) => withConversation(null, undefined, () => runExecute(parts, onToken, options));
+             }
+             if (prop === "resetConversation") {
+-                return (historyJson, systemPrompt, speculativeDecoding, speculativeDecodingMode) => {
++                return (historyJson, systemPrompt, speculativeDecoding, speculativeDecodingMode, samplerJson) => {
+                     // A manual reset starts the default conversation over and gives it
+                     // the live context. Native cancels the message generating; the
+                     // default conversation's messages waiting behind it are cancelled
+@@ -568,7 +568,7 @@ function createLLM(options) {
+                     activeConversationId = undefined;
+                     let result;
+                     try {
+-                        result = target.resetConversation(historyJson, systemPrompt, undefined, supported);
++                        result = target.resetConversation(historyJson, systemPrompt, undefined, supported, samplerJson);
+                     }
+                     catch (e) {
+                         throw (0, nativeError_1.toLiteRTLMError)(e, "load");
+diff --git a/node_modules/react-native-litert-lm/lib/specs/LiteRTLM.nitro.d.ts b/node_modules/react-native-litert-lm/lib/specs/LiteRTLM.nitro.d.ts
+index 6dccb93..6ad4168 100644
+--- a/node_modules/react-native-litert-lm/lib/specs/LiteRTLM.nitro.d.ts
++++ b/node_modules/react-native-litert-lm/lib/specs/LiteRTLM.nitro.d.ts
+@@ -594,7 +594,7 @@ export interface LiteRTLM extends HybridObject<{
+      * create the new conversation from the next `execute()`; Android waits up
+      * to 2 s for a cancelled message to return.
+      */
+-    resetConversation(historyJson?: string, systemPrompt?: string, speculativeDecoding?: boolean, speculativeDecodingMode?: SpeculativeDecodingMode): void;
++    resetConversation(historyJson?: string, systemPrompt?: string, speculativeDecoding?: boolean, speculativeDecodingMode?: SpeculativeDecodingMode, samplerJson?: string): void;
+     /**
+      * Check if a model is loaded and ready for inference. False the moment
+      * `unload()` or `close()` is called.
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.cpp b/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.cpp
+index d10b155..ff006f5 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.cpp
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.cpp
+@@ -297,9 +297,9 @@ namespace margelo::nitro::litertlm {
+       return __vector;
+     }(__result);
+   }
+-  void JHybridLiteRTLMSpec::resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode) {
+-    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<jni::JString> /* historyJson */, jni::alias_ref<jni::JString> /* systemPrompt */, jni::alias_ref<jni::JBoolean> /* speculativeDecoding */, jni::alias_ref<JSpeculativeDecodingMode> /* speculativeDecodingMode */)>("resetConversation");
+-    method(_javaPart, historyJson.has_value() ? jni::make_jstring(historyJson.value()) : nullptr, systemPrompt.has_value() ? jni::make_jstring(systemPrompt.value()) : nullptr, speculativeDecoding.has_value() ? jni::JBoolean::valueOf(speculativeDecoding.value()) : nullptr, speculativeDecodingMode.has_value() ? JSpeculativeDecodingMode::fromCpp(speculativeDecodingMode.value()) : nullptr);
++  void JHybridLiteRTLMSpec::resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode, const std::optional<std::string>& samplerJson) {
++    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<jni::JString> /* historyJson */, jni::alias_ref<jni::JString> /* systemPrompt */, jni::alias_ref<jni::JBoolean> /* speculativeDecoding */, jni::alias_ref<JSpeculativeDecodingMode> /* speculativeDecodingMode */, jni::alias_ref<jni::JString> /* samplerJson */)>("resetConversation");
++    method(_javaPart, historyJson.has_value() ? jni::make_jstring(historyJson.value()) : nullptr, systemPrompt.has_value() ? jni::make_jstring(systemPrompt.value()) : nullptr, speculativeDecoding.has_value() ? jni::JBoolean::valueOf(speculativeDecoding.value()) : nullptr, speculativeDecodingMode.has_value() ? JSpeculativeDecodingMode::fromCpp(speculativeDecodingMode.value()) : nullptr, samplerJson.has_value() ? jni::make_jstring(samplerJson.value()) : nullptr);
+   }
+   bool JHybridLiteRTLMSpec::isReady() {
+     static const auto method = _javaPart->javaClassStatic()->getMethod<jboolean()>("isReady");
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.hpp b/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.hpp
+index 72a4c92..888ee64 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.hpp
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/android/c++/JHybridLiteRTLMSpec.hpp
+@@ -65,7 +65,7 @@ namespace margelo::nitro::litertlm {
+     std::shared_ptr<Promise<std::string>> sendMultimodalMessage(const std::vector<MultimodalPart>& parts) override;
+     std::shared_ptr<Promise<void>> sendMessageAsync(const std::string& message, const std::function<void(const std::string& /* token */, bool /* done */)>& onToken) override;
+     std::vector<Message> getHistory() override;
+-    void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode) override;
++    void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode, const std::optional<std::string>& samplerJson) override;
+     bool isReady() override;
+     GenerationStats getStats() override;
+     double countTokens(const std::string& text) override;
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/android/kotlin/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLMSpec.kt b/node_modules/react-native-litert-lm/nitrogen/generated/android/kotlin/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLMSpec.kt
+index c789efe..ad82bbc 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/android/kotlin/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLMSpec.kt
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/android/kotlin/com/margelo/nitro/dev/litert/litertlm/HybridLiteRTLMSpec.kt
+@@ -96,7 +96,7 @@ abstract class HybridLiteRTLMSpec: HybridObject() {
+   
+   @DoNotStrip
+   @Keep
+-  abstract fun resetConversation(historyJson: String?, systemPrompt: String?, speculativeDecoding: Boolean?, speculativeDecodingMode: SpeculativeDecodingMode?): Unit
++  abstract fun resetConversation(historyJson: String?, systemPrompt: String?, speculativeDecoding: Boolean?, speculativeDecodingMode: SpeculativeDecodingMode?, samplerJson: String?): Unit
+   
+   @DoNotStrip
+   @Keep
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/ios/c++/HybridLiteRTLMSpecSwift.hpp b/node_modules/react-native-litert-lm/nitrogen/generated/ios/c++/HybridLiteRTLMSpecSwift.hpp
+index 82d8b90..bd682f1 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/ios/c++/HybridLiteRTLMSpecSwift.hpp
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/ios/c++/HybridLiteRTLMSpecSwift.hpp
+@@ -209,8 +209,8 @@ namespace margelo::nitro::litertlm {
+       auto __value = std::move(__result.value());
+       return __value;
+     }
+-    inline void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode) override {
+-      auto __result = _swiftPart.resetConversation(historyJson, systemPrompt, speculativeDecoding, speculativeDecodingMode);
++    inline void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode, const std::optional<std::string>& samplerJson) override {
++      auto __result = _swiftPart.resetConversation(historyJson, systemPrompt, speculativeDecoding, speculativeDecodingMode, samplerJson);
+       if (__result.hasError()) [[unlikely]] {
+         std::rethrow_exception(__result.error());
+       }
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec.swift b/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec.swift
+index 819797d..1df1175 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec.swift
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec.swift
+@@ -24,7 +24,7 @@ public protocol HybridLiteRTLMSpec_protocol: HybridObject {
+   func sendMultimodalMessage(parts: [MultimodalPart]) throws -> Promise<String>
+   func sendMessageAsync(message: String, onToken: @escaping (_ token: String, _ done: Bool) -> Void) throws -> Promise<Void>
+   func getHistory() throws -> [Message]
+-  func resetConversation(historyJson: String?, systemPrompt: String?, speculativeDecoding: Bool?, speculativeDecodingMode: SpeculativeDecodingMode?) throws -> Void
++  func resetConversation(historyJson: String?, systemPrompt: String?, speculativeDecoding: Bool?, speculativeDecodingMode: SpeculativeDecodingMode?, samplerJson: String?) throws -> Void
+   func isReady() throws -> Bool
+   func getStats() throws -> GenerationStats
+   func countTokens(text: String) throws -> Double
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec_cxx.swift b/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec_cxx.swift
+index abe5981..cf70654 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec_cxx.swift
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/ios/swift/HybridLiteRTLMSpec_cxx.swift
+@@ -360,7 +360,7 @@ open class HybridLiteRTLMSpec_cxx {
+   }
+   
+   @inline(__always)
+-  public final func resetConversation(historyJson: bridge.std__optional_std__string_, systemPrompt: bridge.std__optional_std__string_, speculativeDecoding: bridge.std__optional_bool_, speculativeDecodingMode: bridge.std__optional_SpeculativeDecodingMode_) -> bridge.Result_void_ {
++  public final func resetConversation(historyJson: bridge.std__optional_std__string_, systemPrompt: bridge.std__optional_std__string_, speculativeDecoding: bridge.std__optional_bool_, speculativeDecodingMode: bridge.std__optional_SpeculativeDecodingMode_, samplerJson: bridge.std__optional_std__string_) -> bridge.Result_void_ {
+     do {
+       try self.__implementation.resetConversation(historyJson: { () -> String? in
+         if bridge.has_value_std__optional_std__string_(historyJson) {
+@@ -383,7 +383,14 @@ open class HybridLiteRTLMSpec_cxx {
+         } else {
+           return nil
+         }
+-      }(), speculativeDecodingMode: speculativeDecodingMode.value)
++      }(), speculativeDecodingMode: speculativeDecodingMode.value, samplerJson: { () -> String? in
++        if bridge.has_value_std__optional_std__string_(samplerJson) {
++          let __unwrapped = bridge.get_std__optional_std__string_(samplerJson)
++          return String(__unwrapped)
++        } else {
++          return nil
++        }
++      }())
+       return bridge.create_Result_void_()
+     } catch (let __error) {
+       let __exceptionPtr = __error.toCpp()
+diff --git a/node_modules/react-native-litert-lm/nitrogen/generated/shared/c++/HybridLiteRTLMSpec.hpp b/node_modules/react-native-litert-lm/nitrogen/generated/shared/c++/HybridLiteRTLMSpec.hpp
+index 86bb265..3cafd71 100644
+--- a/node_modules/react-native-litert-lm/nitrogen/generated/shared/c++/HybridLiteRTLMSpec.hpp
++++ b/node_modules/react-native-litert-lm/nitrogen/generated/shared/c++/HybridLiteRTLMSpec.hpp
+@@ -86,7 +86,7 @@ namespace margelo::nitro::litertlm {
+       virtual std::shared_ptr<Promise<std::string>> sendMultimodalMessage(const std::vector<MultimodalPart>& parts) = 0;
+       virtual std::shared_ptr<Promise<void>> sendMessageAsync(const std::string& message, const std::function<void(const std::string& /* token */, bool /* done */)>& onToken) = 0;
+       virtual std::vector<Message> getHistory() = 0;
+-      virtual void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode) = 0;
++      virtual void resetConversation(const std::optional<std::string>& historyJson, const std::optional<std::string>& systemPrompt, std::optional<bool> speculativeDecoding, std::optional<SpeculativeDecodingMode> speculativeDecodingMode, const std::optional<std::string>& samplerJson) = 0;
+       virtual bool isReady() = 0;
+       virtual GenerationStats getStats() = 0;
+       virtual double countTokens(const std::string& text) = 0;
+diff --git a/node_modules/react-native-litert-lm/src/modelFactory.ts b/node_modules/react-native-litert-lm/src/modelFactory.ts
+index de2e930..4c7116b 100644
+--- a/node_modules/react-native-litert-lm/src/modelFactory.ts
++++ b/node_modules/react-native-litert-lm/src/modelFactory.ts
+@@ -800,6 +800,7 @@ export function createLLM(options?: CreateLLMOptions): LiteRTLMInstance {
+           systemPrompt?: string,
+           speculativeDecoding?: boolean,
+           speculativeDecodingMode?: SpeculativeDecodingMode,
++          samplerJson?: string,
+         ) => {
+           // A manual reset starts the default conversation over and gives it
+           // the live context. Native cancels the message generating; the
+@@ -820,7 +821,7 @@ export function createLLM(options?: CreateLLMOptions): LiteRTLMInstance {
+           activeConversationId = undefined;
+           let result: void;
+           try {
+-            result = target.resetConversation(historyJson, systemPrompt, undefined, supported);
++            result = target.resetConversation(historyJson, systemPrompt, undefined, supported, samplerJson);
+           } catch (e) {
+             throw toLiteRTLMError(e, "load");
+           }
+diff --git a/node_modules/react-native-litert-lm/src/specs/LiteRTLM.nitro.ts b/node_modules/react-native-litert-lm/src/specs/LiteRTLM.nitro.ts
+index 397a73a..e5b1805 100644
+--- a/node_modules/react-native-litert-lm/src/specs/LiteRTLM.nitro.ts
++++ b/node_modules/react-native-litert-lm/src/specs/LiteRTLM.nitro.ts
+@@ -667,6 +667,8 @@ export interface LiteRTLM extends HybridObject<{
+    *   bundle's drafter on first use if the engine started without it.
+    * @param speculativeDecodingMode The new conversation's speculative-decoding
+    *   mode; overrides `speculativeDecoding` when set.
++   * @param samplerJson JSON `{temperature?, topK?, topP?}` for the new
++   *   conversation (undefined = the values from loadModel). Android only.
+    *
+    * `getHistory()` reflects the new transcript at once, and messages sent
+    * after this run in the new conversation. A message sent before it that is
+@@ -680,6 +682,7 @@ export interface LiteRTLM extends HybridObject<{
+     systemPrompt?: string,
+     speculativeDecoding?: boolean,
+     speculativeDecodingMode?: SpeculativeDecodingMode,
++    samplerJson?: string,
+   ): void;
+ 
+   /**
