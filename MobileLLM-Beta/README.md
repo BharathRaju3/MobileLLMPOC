@@ -94,6 +94,19 @@ Optimize-VHD -Path "<Docker disk folder>\docker_data.vhdx" -Mode Full
 Without Hyper-V's `Optimize-VHD`, use `diskpart`: `select vdisk file="…"`,
 `attach vdisk readonly`, `compact vdisk`, `detach vdisk`.)
 
+### Docker stuck on "starting"
+
+If the build waits at "Starting Docker Desktop..." for more than a minute or two,
+Docker's Linux VM may be left over from a session that was killed. Quit Docker
+Desktop, then run this and start Docker Desktop again (images and caches are kept):
+
+```powershell
+wsl --terminate docker-desktop
+```
+
+Start Docker Desktop yourself before building: if the build script starts it,
+killing the build can kill Docker too.
+
 ### Install on a phone over Wi-Fi
 
 Phone: Developer options → Wireless debugging → *Pair device with pairing code*.
